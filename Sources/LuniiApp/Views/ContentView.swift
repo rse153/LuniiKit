@@ -1,0 +1,173 @@
+import LuniiKit
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(AppModel.self) private var model
+    @State private var dropTargeted = false
+    @State private var showInspector = true
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationSplitView {
+            DeviceSidebar()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 230)
+        } detail: {
+            Group {
+                if let dev = model.device {
+                    StoryListView(device: dev)
+                } else {
+                    EmptyDeviceView()
+                }
+            }
+            .overlay { if dropTargeted { DropHint() } }
+            .dropDestination(for: URL.self) { urls, _ in
+                model.install(urls)
+                return true
+            } isTargeted: { dropTargeted = $0 && model.device != nil }
+            .safeAreaInset(edge: .bottom) { if model.job != nil { JobBar() } }
+            .inspector(isPresented: $showInspector) {
+                StoryInspector()
+                    .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
+            }
+        }
+        .searchable(text: $model.filter, placement: .toolbar, prompt: "Filtrer les histoires")
+        .toolbar { toolbar }
+        .navigationTitle(model.device?.volumeName ?? "Lunii")
+        .navigationSubtitle(model.device.map { "\($0.modelName) · \($0.stories.count) histoires" } ?? "")
+        .alert("Oups", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
+            Button("OK") { model.alert = nil }
+            Button("Journal") { model.alert = nil; model.showLog = true }
+        } message: { Text(model.alert ?? "") }
+        .sheet(isPresented: $model.showNightMode) { if let c = model.device?.config { NightModeSheet(config: c) } }
+        .sheet(isPresented: $model.showLost) { LostStoriesSheet() }
+        .sheet(isPresented: $model.showLog) { LogSheet() }
+        .sheet(item: Binding(get: { model.verifyReport.map(VerifyReport.init) }, set: { if $0 == nil { model.verifyReport = nil } })) { r in
+            VerifySheet(report: r.report)
+        }
+        .sheet(item: $model.simulator) { SimulatorView(source: $0) }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { Panels.chooseInstall(model) } label: { Label("Installer", systemImage: "plus") }
+                .help("Installer des histoires (ou glisse-dépose les packs dans la fenêtre)")
+                .disabled(model.device == nil || model.isBusy)
+            if model.device?.supportsNightMode == true {
+                Button { model.showNightMode = true } label: {
+                    Label("Mode nuit", systemImage: model.device?.config?.nightModeEnabled == true ? "moon.fill" : "sun.max")
+                }.help("Réglages du mode nuit")
+            }
+            Button { model.eject() } label: { Label("Éjecter", systemImage: "eject") }
+                .help("Nettoyer et éjecter l'appareil")
+                .disabled(model.device == nil || model.isBusy)
+            Button { showInspector.toggle() } label: { Label("Détails", systemImage: "sidebar.right") }
+        }
+    }
+}
+
+private struct VerifyReport: Identifiable {
+    let id = UUID()
+    let report: [UUID: [String]]
+}
+
+struct DeviceSidebar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        List(selection: $model.selectedRoot) {
+            Section("Appareils") {
+                ForEach(model.devices, id: \.root) { dev in
+                    DeviceRow(device: dev).tag(dev.root)
+                }
+                if model.devices.isEmpty {
+                    Text("Aucun appareil").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Button { Panels.chooseSimulate(model) } label: { Label("Essayer un pack…", systemImage: "play.rectangle") }
+                Button { Panels.chooseFolder(model) } label: { Label("Ouvrir un dossier…", systemImage: "folder") }
+                HStack(spacing: 4) {
+                    if model.catalogRefreshing { ProgressView().controlSize(.mini) }
+                    Text("Catalogue : \(model.catalog.officialCount) officielles")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.borderless)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct DeviceRow: View {
+    let device: Storyteller
+
+    var body: some View {
+        let used = Double(device.totalSpace - device.freeSpace), total = Double(max(1, device.totalSpace))
+        VStack(alignment: .leading, spacing: 4) {
+            Label(device.volumeName, systemImage: device.isFlam ? "flame" : "square.stack.3d.down.forward")
+                .font(.headline)
+            Text("\(device.modelName) · fw \(device.firmware)").font(.caption).foregroundStyle(.secondary)
+            ProgressView(value: used / total)
+                .tint(device.freeSpace < 500_000_000 ? .orange : .accentColor)
+            Text("\(ByteCountFormatter.string(fromByteCount: device.freeSpace, countStyle: .file)) libres")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct EmptyDeviceView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Branche ta Lunii ou ta Flam", systemImage: "cable.connector")
+        } description: {
+            Text("Elle apparaîtra ici automatiquement. Tu peux aussi essayer un pack sur le Mac avant de l'installer.")
+        } actions: {
+            Button("Essayer un pack…") { Panels.chooseSimulate(model) }
+            Button("Ouvrir un dossier…") { Panels.chooseFolder(model) }
+        }
+    }
+}
+
+struct DropHint: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 16)
+            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [10]))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay { Label("Dépose les packs pour les installer", systemImage: "square.and.arrow.down").font(.title2) }
+            .padding(24)
+    }
+}
+
+struct JobBar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let job = model.job {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(job.title).font(.callout.bold()).lineLimit(1)
+                        if job.overallCount > 1 { Text("\(job.overallIndex + 1)/\(job.overallCount)").foregroundStyle(.secondary) }
+                    }
+                    if job.total > 0 {
+                        ProgressView(value: Double(job.completed), total: Double(job.total))
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                    Text(job.detail).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Button("Annuler") { model.cancelJob() }
+            }
+            .padding(12)
+            .background(.bar)
+        }
+    }
+}

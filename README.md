@@ -1,0 +1,89 @@
+# Lunii pour macOS
+
+App native macOS (SwiftUI) et outil en ligne de commande pour gérer les histoires d'une
+**Lunii** (v1, v2, v3) ou d'une **Flam** : installer des packs, les ranger, les cacher,
+régler le mode nuit, sauvegarder… Réécriture propre de [Lunii.QT](https://github.com/o-daneel/Lunii.QT).
+
+## Installer / lancer
+
+```sh
+./scripts/build-app.sh          # → build/Lunii.app et build/lunii (universels arm64 + Intel)
+open build/Lunii.app
+```
+
+Pour le développement : `xcrun swift run LuniiApp` (ou `--open <dossier>` pour utiliser une copie de carte SD),
+`xcrun swift test` pour les tests.
+
+> Sur cette machine `swift` désigne python-swiftclient : utilise `xcrun swift`.
+
+## Formats de packs acceptés
+
+| Format | Reconnu par | Lunii v1/v2 | Lunii v3 | Flam |
+|---|---|---|---|---|
+| STUdio (`story.json` + `assets/`) | `story.json` | ✅ | ✅ | ✅ (fw 2.x) |
+| Lunii non chiffré (`.plain.pk`) | `uuid.bin` | ✅ | ✅ | ✅ (fw 2.x) |
+| Lunii v2 chiffré (dossier `<uuid>/ni li ri si…`) | `ri` déchiffrable | ✅ | ✅ | ✅ (fw 2.x) |
+| Sauvegarde Lunii v3 | `bt` de 32 octets | — | même appareil | — |
+| Flam natif (`.lua` / `.lsf`) | extension | — | — | ✅ |
+
+Conteneurs : **zip, 7z** (LZMA, LZMA2, PPMd, BCJ2), **.pk, rar, tar.gz/xz** ou simple dossier, ouverts via le `tar`
+(libarchive) intégré à macOS : aucune dépendance. Les images sont converties en BMP 4 bits 320×240, les sons
+non conformes (pas MP3 44,1 kHz mono) passent par **ffmpeg** (`brew install ffmpeg`), les tags ID3 sont retirés.
+
+Ajouter un format = écrire un lecteur dans `Sources/LuniiKit/Pack/PackReader.swift` qui produit un `StoryPack`
+(liste de fichiers normalisés + transformation) : l'écriture sur l'appareil est commune à tous les formats.
+
+## Fonctions
+
+- Détection automatique au branchement, plusieurs appareils, espace libre
+- Installation par glisser-déposer (fichiers ou dossiers entiers), file d'attente, annulation
+- **Installation sûre** : écrite dans un dossier temporaire, vérifiée (index, ressources, clés, `bt`)
+  puis mise en place ; une installation interrompue ne laisse jamais d'histoire cassée
+- Ordre (glisser, ⌘↑ ⌥↑ ⌥↓ ⌘↓), cacher (protège de la synchro Luniistore), mode nuit par histoire,
+  réglages du mode nuit (`.cfg`), suppression
+- Titres, descriptions et images du catalogue officiel ; titres des packs perso mémorisés ; import de la base STUdio
+- **Simulateur** : essaie une histoire (sur l'appareil ou un pack pas encore installé) avec écran, molette, OK, maison
+- Vérification d'intégrité et réparation des autorisations (v1/v2), histoires perdues (récupérer / effacer)
+- Export `.plain.pk` des histoires perso, sauvegarde liée à l'appareil sinon ;
+  **les histoires officielles ne sont jamais exportées sous une forme partageable**
+- Lunii v3 : clés dérivées du `.md` (firmware 3.x), copie de secours du `.md`, import d'un fichier de clés
+- macOS : désactive Spotlight sur la carte, supprime `._*` et `.DS_Store`, éjection propre
+- Reprend les fichiers de Lunii.QT s'ils existent (`~/.lunii-qt` : clés, catalogues, miniatures)
+
+## Ligne de commande
+
+```
+lunii devices | info | list [--sizes] | inspect <pack>
+lunii install <packs ou dossiers…>
+lunii remove|hide|show <uuid…>      lunii nightmode on|off <uuid…>
+lunii move up|down|top|bottom <uuid…>
+lunii config --night-mode on --stories 3 --limit-volume on
+lunii export --all --to ~/Sauvegardes      lunii verify [--repair]
+lunii lost [--recover|--delete]            lunii catalog refresh|search|import-studio
+lunii keys <fichier>    lunii clean    lunii eject
+```
+`-d <chemin>` choisit l'appareil s'il y en a plusieurs. `LUNII_HOME` change le dossier de données
+(par défaut `~/Library/Application Support/Lunii`).
+
+## Architecture
+
+```
+Sources/LuniiKit   cœur, sans interface
+  Crypto/          XXTEA (tours Lunii), AES-CBC, chiffrement des 512 premiers octets
+  Device/          .md/.mdf, Storyteller (install, index, cacher, nuit, export, intégrité…), .cfg
+  Pack/            lecture des formats → StoryPack, compilation STUdio, graphe + simulateur
+  Media/           BMP RLE4, LIFF (Flam), MP3/ffmpeg
+  Archive/ Catalog/ System/
+Sources/lunii      CLI (swift-argument-parser)
+Sources/LuniiApp   app SwiftUI
+Tests/             tests sur cartes SD simulées (v2, v3 md6/md7, Flam) et vecteurs de chiffrement de référence
+```
+
+## Pas encore fait
+
+- Téléchargement des firmwares (nécessite le compte Luniistore)
+- Tests sur du vrai matériel
+
+## Licence
+
+Le format et le comportement viennent de Lunii.QT (GPL-3.0) ; ce projet est donc publié sous GPL-3.0.

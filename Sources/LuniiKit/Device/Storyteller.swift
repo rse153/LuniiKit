@@ -110,7 +110,8 @@ public final class Storyteller: @unchecked Sendable {
     public var supportsNightMode: Bool { !isFlam }
 
     public var volumeName: String {
-        (try? root.resourceValues(forKeys: [.volumeNameKey]).volumeName) ?? root.lastPathComponent
+        let v = try? root.resourceValues(forKeys: [.volumeNameKey, .isVolumeKey])
+        return v?.isVolume == true ? (v?.volumeName ?? root.lastPathComponent) : root.lastPathComponent
     }
 
     public var freeSpace: Int64 {
@@ -648,6 +649,7 @@ public final class Storyteller: @unchecked Sendable {
                 entries.append("_thumbnail.png")
             }
             try Archive.createZip(at: out, from: staging, entries: entries)
+            progress?(ProgressEvent(message: out.lastPathComponent, completed: files.count, total: files.count))
             return out
         }
     }
