@@ -92,13 +92,21 @@ struct LibraryFilterBar: View {
     let hasDevice: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Âge").font(.callout).foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(ages, id: \.self) { a in
+                            Chip(title: "\(a)+", on: filter.ages.contains(a)) { toggle(&filter.ages, a) }
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                sortMenu
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(ages, id: \.self) { a in
-                        Chip(title: "\(a)+", on: filter.ages.contains(a)) { toggle(&filter.ages, a) }
-                    }
-                    Divider().frame(height: 18)
                     Menu {
                         ForEach(LibraryFilter.Duration.allCases) { d in
                             Toggle(d.rawValue, isOn: Binding(get: { filter.durations.contains(d) }, set: { _ in toggle(&filter.durations, d) }))
@@ -125,25 +133,28 @@ struct LibraryFilterBar: View {
                     Chip(title: "Mode nuit", symbol: "moon.zzz", on: filter.nightModeOnly) { filter.nightModeOnly.toggle() }
                     Chip(title: "Favoris", symbol: "star", on: filter.favoritesOnly) { filter.favoritesOnly.toggle() }
                     if filter.isActive {
-                        Button("Effacer") { filter.reset() }.buttonStyle(.link).font(.callout)
+                        Button("Effacer les filtres") { filter.reset() }.buttonStyle(.link).font(.callout)
                     }
                 }
             }
-            Spacer(minLength: 8)
-            Menu {
-                Picker("Trier par", selection: $filter.sort) {
-                    ForEach(LibraryFilter.Sort.allCases) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.inline)
-                Divider()
-                Picker("Ordre", selection: $filter.ascending) {
-                    Text("Croissant").tag(true)
-                    Text("Décroissant").tag(false)
-                }.pickerStyle(.inline)
-            } label: {
-                Label("Trier : \(filter.sort.rawValue)", systemImage: filter.ascending ? "arrow.up" : "arrow.down")
-            }
-            .fixedSize()
         }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Trier par", selection: $filter.sort) {
+                ForEach(LibraryFilter.Sort.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.inline)
+            Divider()
+            Picker("Ordre", selection: $filter.ascending) {
+                Text("Croissant").tag(true)
+                Text("Décroissant").tag(false)
+            }.pickerStyle(.inline)
+        } label: {
+            Label(filter.sort.rawValue, systemImage: filter.ascending ? "arrow.up" : "arrow.down")
+        }
+        .fixedSize()
+        .help("Trier")
     }
 
     private func toggle<T: Hashable>(_ set: inout Set<T>, _ v: T) {
