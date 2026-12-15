@@ -11,10 +11,10 @@ ISSUER=YOUR_ISSUER_ID
 KEY="$HOME/.private_keys/AuthKey_$KEY_ID.p8"
 OUT=../build/release
 
-BUILD=$(grep 'CURRENT_PROJECT_VERSION:' project.yml | grep -oE '[0-9]+')
+BUILD=$(grep 'CURRENT_PROJECT_VERSION:' project.yml | head -1 | grep -oE '[0-9]+')  # the Mac target's (first)
 NEXT=$((BUILD + 1))
 sed -i '' "s/CURRENT_PROJECT_VERSION: \"$BUILD\"/CURRENT_PROJECT_VERSION: \"$NEXT\"/" project.yml
-VERSION=$(grep 'MARKETING_VERSION:' project.yml | grep -oE '[0-9.]+')
+VERSION=$(grep 'MARKETING_VERSION:' project.yml | head -1 | grep -oE '[0-9.]+')
 echo "Lunii $VERSION ($NEXT)"
 
 ../scripts/build-ffmpeg.sh
