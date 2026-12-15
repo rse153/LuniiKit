@@ -79,6 +79,10 @@ Sources/LuniiApp   app SwiftUI
 Tests/             tests sur cartes SD simulées (v2, v3 md6/md7, Flam) et vecteurs de chiffrement de référence
 ```
 
+## Créer ses propres histoires
+
+« Mes créations » (barre latérale) assemble des fichiers audio en une histoire Lunii : un écran titre, puis un épisode par fichier, choisi à la molette. Chaque écran prend ton image (recadrée en 320×240) ou une carte avec le titre écrit. Chaque titre est annoncé par la voix de synthèse de macOS, par un fichier ou par un enregistrement au micro (utile pour les langues sans voix de synthèse, comme le basque). Le résultat est un pack STUdio : il va dans la bibliothèque, s'installe sur toutes les Lunii et la Flam, ou s'exporte en .zip. Les projets restent modifiables dans `~/Library/Application Support/Lunii/creations/`.
+
 ## Portabilité iOS
 
 `LuniiKit` compile aussi pour iOS 17+ (pas encore d'app iPhone). Tout le cœur est partagé : chiffrement,

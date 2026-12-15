@@ -38,12 +38,17 @@ targets:
         NSRemovableVolumesUsageDescription: Lunii a besoin d'accéder à la carte de ta Lunii ou de ta Flam pour gérer ses histoires.
         NSDownloadsFolderUsageDescription: Pour installer les packs que tu as téléchargés.
         NSDocumentsFolderUsageDescription: Pour ranger ta bibliothèque de packs.
+        NSMicrophoneUsageDescription: Pour enregistrer ta voix quand tu crées une histoire (les titres annoncés sur la Lunii).
+    entitlements:
+      path: Supporting/Lunii.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
     settings:
       base:
         PRODUCT_NAME: Lunii
         PRODUCT_BUNDLE_IDENTIFIER: com.example.lunii
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "6"
+        CURRENT_PROJECT_VERSION: "7"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO

@@ -54,6 +54,14 @@ final class AppModel {
     /// Title of the pack being opened for a preview (7z packs take a few seconds).
     var previewLoading: String?
     static let libraryTag = URL(string: "lunii-app://library")!
+    static let creatorTag = URL(string: "lunii-app://creator")!
+    // Story creator
+    var showingCreator = false
+    let projectStore = StoryProjectStore()
+    var projects: [StoryProject] = []
+    var selectedProjectID: UUID?
+    /// Step shown while a created story is being built.
+    var creatorBusy: String?
     var tab: DeviceTab = .stories
     private(set) var collections: [StoryCollection] = []
     private(set) var backups: [CardBackup] = []
@@ -106,6 +114,7 @@ final class AppModel {
         }
         scanDevices()
         if devices.isEmpty { showingLibrary = true }
+        projects = projectStore.list()
         Task { await refreshCatalogIfStale() }
         rescanLibrary()
     }
@@ -159,7 +168,7 @@ final class AppModel {
     private func deviceChanged() {
         selection = []
         sizes = [:]
-        if selectedRoot != nil { showingLibrary = false }
+        if selectedRoot != nil, !showingCreator { showingLibrary = false }
         reloadStories()
         if let b = device?.installBlocker { warn(b) }
     }

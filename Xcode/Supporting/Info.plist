@@ -28,6 +28,8 @@
 	<string>Pour installer les packs que tu as téléchargés.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pour enregistrer ta voix quand tu crées une histoire (les titres annoncés sur la Lunii).</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>Lunii a besoin d'accéder à la carte de ta Lunii ou de ta Flam pour gérer ses histoires.</string>
 </dict>

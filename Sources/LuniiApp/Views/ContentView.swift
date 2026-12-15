@@ -13,7 +13,9 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230)
         } detail: {
             Group {
-                if model.showingLibrary {
+                if model.showingCreator {
+                    CreatorView()
+                } else if model.showingLibrary {
                     LibraryView()
                 } else if let dev = model.device {
                     switch model.tab {
@@ -26,13 +28,14 @@ struct ContentView: View {
                     EmptyDeviceView()
                 }
             }
-            .overlay { if dropTargeted { DropHint() } }
+            .overlay { if dropTargeted && !model.showingCreator { DropHint() } }
             .dropDestination(for: URL.self) { urls, _ in
+                guard !model.showingCreator else { return false }
                 if model.showingLibrary { model.addToLibrary(urls) } else { model.install(urls) }
                 return true
-            } isTargeted: { dropTargeted = $0 && (model.device != nil || model.showingLibrary) }
+            } isTargeted: { dropTargeted = $0 && !model.showingCreator && (model.device != nil || model.showingLibrary) }
             .safeAreaInset(edge: .bottom) { if model.job != nil { JobBar() } }
-            .inspector(isPresented: Binding(get: { showInspector && (model.showingLibrary || model.tab == .stories) }, set: { showInspector = $0 })) {
+            .inspector(isPresented: Binding(get: { showInspector && !model.showingCreator && (model.showingLibrary || model.tab == .stories) }, set: { showInspector = $0 })) {
                 Group {
                     if model.showingLibrary { LibraryInspector() } else { StoryInspector() }
                 }
@@ -52,8 +55,9 @@ struct ContentView: View {
         }
         .searchable(text: $model.filter, placement: .toolbar, prompt: "Filtrer les histoires")
         .toolbar { toolbar }
-        .navigationTitle(model.showingLibrary ? "Bibliothèque" : (model.device?.volumeName ?? "Lunii"))
-        .navigationSubtitle(model.showingLibrary ? "\(model.libraryItems.count) packs" : (model.device.map { "\($0.modelName) · \($0.stories.count) histoires" } ?? ""))
+        .navigationTitle(model.showingCreator ? "Mes créations" : model.showingLibrary ? "Bibliothèque" : (model.device?.volumeName ?? "Lunii"))
+        .navigationSubtitle(model.showingCreator ? "\(model.projects.count) histoire\(model.projects.count > 1 ? "s" : "")"
+                            : model.showingLibrary ? "\(model.libraryItems.count) packs" : (model.device.map { "\($0.modelName) · \($0.stories.count) histoires" } ?? ""))
         .alert("Oups", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
             Button("OK") { model.alert = nil }
             Button("Journal") { model.alert = nil; model.showLog = true }
@@ -71,7 +75,7 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            if model.device != nil, !model.showingLibrary {
+            if model.device != nil, !model.showingLibrary, !model.showingCreator {
                 @Bindable var model = model
                 Picker("Vue", selection: $model.tab) {
                     ForEach(DeviceTab.allCases) { Text($0.rawValue).tag($0) }
@@ -108,12 +112,15 @@ struct DeviceSidebar: View {
     var body: some View {
         @Bindable var model = model
         List(selection: Binding<URL?>(
-            get: { model.showingLibrary ? AppModel.libraryTag : model.selectedRoot },
+            get: { model.showingCreator ? AppModel.creatorTag : model.showingLibrary ? AppModel.libraryTag : model.selectedRoot },
             set: { url in
-                if url == AppModel.libraryTag { model.showingLibrary = true } else { model.showingLibrary = false; model.selectedRoot = url }
+                model.showingCreator = url == AppModel.creatorTag
+                model.showingLibrary = url == AppModel.libraryTag
+                if url != AppModel.libraryTag && url != AppModel.creatorTag { model.selectedRoot = url }
             })) {
             Section("Sur le Mac") {
                 Label("Bibliothèque", systemImage: "books.vertical").tag(AppModel.libraryTag)
+                Label("Mes créations", systemImage: "wand.and.stars").tag(AppModel.creatorTag)
             }
             Section("Appareils") {
                 ForEach(model.devices, id: \.root) { dev in

@@ -35,6 +35,7 @@ public struct AppPaths: Sendable {
     public var officialDB: URL { root.appendingPathComponent("official.json") }
     public var thirdPartyDB: URL { root.appendingPathComponent("third-party.json") }
     public var firmware: URL { root.appendingPathComponent("firmware", isDirectory: true) }
+    public var creations: URL { root.appendingPathComponent("creations", isDirectory: true) }
 
     func ensure(_ dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
