@@ -124,8 +124,11 @@ extension PackReader {
             if let json = first("story.json"), let data = try? Archive.read(url, entry: json),
                let story = try? StudioStory(json: data) {
                 if let thumb = first("thumbnail.png"), let t = try? Archive.read(url, entry: thumb) { catalog?.storeThumbnailIfMissing(t, for: story.uuid) }
-                catalog?.addThirdParty(uuid: story.uuid, title: story.title, description: story.description, thumbnail: nil)
-                return PackIdentity(uuid: story.uuid, format: StoryPack.Format.studio.rawValue, title: story.title)
+                let title = story.title.isEmpty ? catalog?.info(for: story.uuid)?.title : story.title
+                if !story.title.isEmpty, catalog?.isOfficial(story.uuid) != true {
+                    catalog?.addThirdParty(uuid: story.uuid, title: story.title, description: story.description, thumbnail: nil)
+                }
+                return PackIdentity(uuid: story.uuid, format: StoryPack.Format.studio.rawValue, title: title)
             }
             if let bin = first("uuid.bin"), let data = try? Archive.read(url, entry: bin), let id = UUID(bytes: data.prefix(16)) {
                 var title: String?

@@ -194,7 +194,7 @@ public enum PackReader {
         }
         if story.nightMode { files.append(.init(path: "nm", payload: .data(Data()), transform: .none, encrypt: false)) }
         let thumb = try? Data(contentsOf: rootURL.appendingPathComponent("thumbnail.png"))
-        return StoryPack(format: .studio, uuid: story.uuid, title: story.title, description: story.description,
+        return StoryPack(format: .studio, uuid: story.uuid, title: story.title.isEmpty ? nil : story.title, description: story.description,
                          thumbnail: thumb, nightMode: story.nightMode, files: files, source: source)
     }
 

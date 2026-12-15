@@ -41,7 +41,9 @@ public struct StudioStory: Sendable {
 
         guard let firstID = stages[0]["uuid"] as? String, let id = UUID(flexible: firstID) else { throw Failure("uuid du premier nœud") }
         uuid = id
-        title = root["title"] as? String ?? ""
+        // Some converters leave placeholders: treat them as "no title" so the catalog's one is used.
+        let raw = (root["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        title = ["MISSING_PACK_TITLE", "MISSING_TITLE", "Untitled"].contains(raw) ? "" : raw
         description = root["description"] as? String ?? ""
         let fmt = (root["format"] as? String) ?? "v1"
         formatVersion = Int(fmt.dropFirst()) ?? 1
