@@ -1,7 +1,7 @@
 import Foundation
 
 /// Transcodes any audio into Lunii's MP3 format (44.1 kHz, mono, no ID3 tags).
-/// On macOS the default is `FFmpegTranscoder`; an iOS app plugs in its own through `AudioConverter.transcoder`.
+/// On macOS the default is `FFmpegTranscoder`, elsewhere (iOS) `LameTranscoder`; replaceable through `AudioConverter.transcoder`.
 public protocol AudioTranscoder: Sendable {
     var isAvailable: Bool { get }
     /// With `normalize`, loudness is evened out (EBU R128, -16 LUFS).
@@ -105,7 +105,7 @@ public enum AudioConverter {
     #if os(macOS)
     nonisolated(unsafe) public static var transcoder: any AudioTranscoder = FFmpegTranscoder()
     #else
-    nonisolated(unsafe) public static var transcoder: any AudioTranscoder = UnavailableAudioTranscoder()
+    nonisolated(unsafe) public static var transcoder: any AudioTranscoder = LameTranscoder()
     #endif
 
     public static var canTranscode: Bool { transcoder.isAvailable }
