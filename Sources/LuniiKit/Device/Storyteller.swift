@@ -232,7 +232,7 @@ public final class Storyteller: @unchecked Sendable {
     public func install(_ pack: StoryPack, catalog: StoryCatalog? = nil, options: InstallOptions = InstallOptions(),
                         progress: ProgressHandler? = nil) throws {
         if options.normalizeVolume, !pack.format.isDeviceBound, !pack.format.isFlamNative, !AudioConverter.canTranscode {
-            throw AudioConverter.Failure.ffmpegMissing
+            throw AudioConverter.missingTranscoder
         }
         if let reason = incompatibility(with: pack) { throw StorytellerError.incompatible(reason) }
         let name = pack.title ?? catalog?.info(for: pack.uuid)?.title ?? pack.uuid.uuidString

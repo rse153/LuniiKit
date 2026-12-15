@@ -61,7 +61,7 @@ public final class StoryCatalog: @unchecked Sendable {
         var thirdFiles: [URL] = []
         if loadLegacy {
             thirdFiles.append(AppPaths.legacyLuniiQt.appendingPathComponent("third-party.db"))
-            thirdFiles.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".studio/db/unofficial.json"))
+            thirdFiles.append(AppPaths.userHome.appendingPathComponent(".studio/db/unofficial.json"))
         }
         thirdFiles.append(paths.thirdPartyDB) // ours last: wins over imported ones
         for f in thirdFiles {

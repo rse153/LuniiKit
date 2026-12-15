@@ -17,7 +17,16 @@ public struct AppPaths: Sendable {
 
     /// Lunii.QT's directory, read for compatibility (keys, metadata backups, third-party DB).
     public static var legacyLuniiQt: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".lunii-qt", isDirectory: true)
+        userHome.appendingPathComponent(".lunii-qt", isDirectory: true)
+    }
+
+    /// The user's home directory (the app container's on iOS).
+    static var userHome: URL {
+        #if os(macOS)
+        FileManager.default.homeDirectoryForCurrentUser
+        #else
+        URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        #endif
     }
 
     public var keys: URL { root.appendingPathComponent("keys", isDirectory: true) }

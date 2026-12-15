@@ -79,6 +79,19 @@ Sources/LuniiApp   app SwiftUI
 Tests/             tests sur cartes SD simulées (v2, v3 md6/md7, Flam) et vecteurs de chiffrement de référence
 ```
 
+## Portabilité iOS
+
+`LuniiKit` compile aussi pour iOS 17+ (pas encore d'app iPhone). Tout le cœur est partagé : chiffrement,
+`.md`/`.cfg`, Storyteller, lecture des packs, STUdio, BMP/LIFF, inspection MP3 et retrait des tags, catalogue,
+sauvegardes. Deux briques passent par des backends interchangeables, `Archive.backend` (`ArchiveBackend`) et
+`AudioConverter.transcoder` (`AudioTranscoder`) : sur macOS ce sont `bsdtar` et ffmpeg, sur iOS ils lèvent
+pour l'instant « … pas encore disponible sur iPhone ». Les contrôles de sécurité (liens symboliques, chemins
+`..` via `Archive.destination(of:in:)`) restent dans le code commun. Backends iOS à écrire : zip via une
+bibliothèque comme ZIPFoundation, 7z via le LZMA SDK (domaine public), audio par décodage AVFoundation +
+encodeur LAME lié à l'app ; pas de RAR. Accès à l'appareil : l'iPhone (USB-C) voit la carte comme un disque
+FAT32 externe que l'utilisateur choisit dans `UIDocumentPicker` (dossier à accès « security-scoped ») ;
+la détection et l'éjection (`Volumes`) restent propres à macOS. Lunii v1 non prise en charge.
+
 ## Conformité avec Lunii.QT
 
 `scripts/conformance/run.sh` installe les mêmes packs (STUdio zip/7z, `.plain.pk`, v2 chiffré) avec Lunii.QT

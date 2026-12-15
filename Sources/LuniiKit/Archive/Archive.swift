@@ -1,13 +1,34 @@
 import Foundation
 
-/// Archive handling through macOS's built-in `bsdtar` (libarchive): reads zip, 7z (LZMA/LZMA2/PPMd/BCJ2),
-/// rar, tar.* without any third-party dependency.
+/// Low-level archive access. On macOS the default is `BSDTarArchiveBackend` (the system's bsdtar);
+/// an iOS app plugs in its own implementation through `Archive.backend`.
+public protocol ArchiveBackend: Sendable {
+    /// Extracts every entry of `archive` into `dest` (an existing, empty directory).
+    /// Entries must never land outside `dest`: use `Archive.destination(of:in:)` to resolve their paths.
+    func extract(_ archive: URL, into dest: URL) throws
+    /// Entry names of an archive (directories may be included, ending with "/").
+    func list(_ archive: URL) throws -> [String]
+    /// Content of one entry.
+    func read(_ archive: URL, entry: String) throws -> Data
+    /// Creates a zip at `output` (which does not exist) from `entries`, paths relative to `base`
+    /// (a directory entry is added recursively).
+    func createZip(at output: URL, from base: URL, entries: [String]) throws
+}
+
+/// Archive handling. Security checks (symlink removal, password detection) live here so that every
+/// backend inherits them.
 public enum Archive {
     public struct Failure: Error, LocalizedError {
         public var errorDescription: String?
+        public init(errorDescription: String?) { self.errorDescription = errorDescription }
     }
 
-    static let bsdtar = URL(fileURLWithPath: "/usr/bin/tar")
+    /// The backend used by every function below. Set it once, at launch, before any archive work.
+    #if os(macOS)
+    nonisolated(unsafe) public static var backend: any ArchiveBackend = BSDTarArchiveBackend()
+    #else
+    nonisolated(unsafe) public static var backend: any ArchiveBackend = UnavailableArchiveBackend()
+    #endif
 
     /// Extensions accepted as story packs.
     public static let supportedExtensions = ["zip", "7z", "pk", "rar", "tar", "tgz", "gz", "xz", "bz2"]
@@ -24,8 +45,7 @@ public enum Archive {
             .appendingPathComponent("lunii-staging-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
         do {
-            // bsdtar refuses absolute paths and ".." components by default (no -P).
-            try run(["-x", "-f", archive.path, "-C", dest.path, "--no-same-owner", "--no-same-permissions"])
+            try backend.extract(archive, into: dest)
             try removeEscapingLinks(in: dest)
         } catch {
             try? FileManager.default.removeItem(at: dest)
@@ -39,21 +59,27 @@ public enum Archive {
 
     /// Entry names of an archive.
     public static func list(_ archive: URL) throws -> [String] {
-        String(decoding: try run(["-t", "-f", archive.path]), as: UTF8.self)
-            .split(whereSeparator: \.isNewline).map(String.init).filter { !$0.hasSuffix("/") }
+        try backend.list(archive).filter { !$0.hasSuffix("/") }
     }
 
     /// Content of one (small) entry, without extracting the rest.
     public static func read(_ archive: URL, entry: String) throws -> Data {
-        // bsdtar treats names as patterns: refuse names that would match something else.
-        guard !entry.contains(where: { "*?[]\\".contains($0) }) else { throw Failure(errorDescription: "Nom d'entrée non pris en charge") }
-        return try run(["-x", "-O", "-f", archive.path, entry])
+        try backend.read(archive, entry: entry)
     }
 
     /// Creates a zip of `entries` (paths relative to `base`).
     public static func createZip(at output: URL, from base: URL, entries: [String]) throws {
         try? FileManager.default.removeItem(at: output)
-        try run(["-c", "--format", "zip", "-f", output.path, "-C", base.path] + entries)
+        try backend.createZip(at: output, from: base, entries: entries)
+    }
+
+    /// Where an entry named `entry` goes inside `dest`; refuses absolute paths and ".." components (zip-slip).
+    public static func destination(of entry: String, in dest: URL) throws -> URL {
+        let parts = entry.split(separator: "/", omittingEmptySubsequences: true)
+        guard !entry.hasPrefix("/"), !entry.contains("\\"), !parts.contains(where: { $0 == ".." }) else {
+            throw Failure(errorDescription: "Archive illisible : chemin interdit « \(entry) »")
+        }
+        return parts.reduce(dest) { $0.appendingPathComponent(String($1)) }
     }
 
     /// Symlinks from an untrusted archive could point outside the staging directory: drop them all.
@@ -64,11 +90,52 @@ public enum Archive {
             try fm.removeItem(at: url)
         }
     }
+}
+
+/// Placeholder for platforms without an archive backend yet.
+public struct UnavailableArchiveBackend: ArchiveBackend {
+    public init() {}
+    private var failure: Archive.Failure {
+        Archive.Failure(errorDescription: "La lecture et la création d'archives ne sont pas encore disponibles sur iPhone.")
+    }
+    public func extract(_ archive: URL, into dest: URL) throws { throw failure }
+    public func list(_ archive: URL) throws -> [String] { throw failure }
+    public func read(_ archive: URL, entry: String) throws -> Data { throw failure }
+    public func createZip(at output: URL, from base: URL, entries: [String]) throws { throw failure }
+}
+
+#if os(macOS)
+/// macOS's built-in `bsdtar` (libarchive): reads zip, 7z (LZMA/LZMA2/PPMd/BCJ2), rar, tar.*
+/// without any third-party dependency.
+public struct BSDTarArchiveBackend: ArchiveBackend {
+    static let bsdtar = URL(fileURLWithPath: "/usr/bin/tar")
+
+    public init() {}
+
+    public func extract(_ archive: URL, into dest: URL) throws {
+        // bsdtar refuses absolute paths and ".." components by default (no -P).
+        try run(["-x", "-f", archive.path, "-C", dest.path, "--no-same-owner", "--no-same-permissions"])
+    }
+
+    public func list(_ archive: URL) throws -> [String] {
+        String(decoding: try run(["-t", "-f", archive.path]), as: UTF8.self)
+            .split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    public func read(_ archive: URL, entry: String) throws -> Data {
+        // bsdtar treats names as patterns: refuse names that would match something else.
+        guard !entry.contains(where: { "*?[]\\".contains($0) }) else { throw Archive.Failure(errorDescription: "Nom d'entrée non pris en charge") }
+        return try run(["-x", "-O", "-f", archive.path, entry])
+    }
+
+    public func createZip(at output: URL, from base: URL, entries: [String]) throws {
+        try run(["-c", "--format", "zip", "-f", output.path, "-C", base.path] + entries)
+    }
 
     @discardableResult
-    private static func run(_ args: [String]) throws -> Data {
+    private func run(_ args: [String]) throws -> Data {
         let p = Process()
-        p.executableURL = bsdtar
+        p.executableURL = Self.bsdtar
         p.arguments = args
         let err = Pipe()
         let out = Pipe()
@@ -84,8 +151,9 @@ public enum Archive {
         while !reader.isFinished { usleep(1000) }
         guard p.terminationStatus == 0 else {
             let text = String(decoding: msg, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failure(errorDescription: "Archive illisible : \(text.isEmpty ? "erreur \(p.terminationStatus)" : text)")
+            throw Archive.Failure(errorDescription: "Archive illisible : \(text.isEmpty ? "erreur \(p.terminationStatus)" : text)")
         }
         return output
     }
 }
+#endif

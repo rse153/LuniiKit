@@ -1,13 +1,15 @@
 import Foundation
 
-/// macOS-specific care for FAT story cards.
+/// Care for FAT story cards. Discovery and eject are macOS-only (on iOS the user picks the card folder).
 public enum Volumes {
+    #if os(macOS)
     /// Mounted Lunii / Flam volumes.
     public static func storytellers() -> [URL] {
         let keys: [URLResourceKey] = [.volumeIsRemovableKey, .volumeIsLocalKey]
         let vols = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
         return vols.filter { $0.path != "/" && Storyteller.isStoryteller($0) }
     }
+    #endif
 
     /// Stops Spotlight indexing and removes Finder litter (`._*` AppleDouble files, `.DS_Store`)
     /// that macOS leaves on FAT cards and that confuse the devices.
@@ -28,9 +30,11 @@ public enum Volumes {
         return removed
     }
 
+    #if os(macOS)
     /// Cleans then unmounts and ejects the card.
     public static func eject(_ root: URL) async throws {
         clean(root)
         try await FileManager.default.unmountVolume(at: root, options: [.allPartitionsAndEjectDisk])
     }
+    #endif
 }

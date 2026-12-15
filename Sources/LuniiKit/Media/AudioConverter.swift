@@ -1,6 +1,25 @@
 import Foundation
 
-/// MP3 inspection, tag stripping and (through ffmpeg) transcoding to Lunii's audio format:
+/// Transcodes any audio into Lunii's MP3 format (44.1 kHz, mono, no ID3 tags).
+/// On macOS the default is `FFmpegTranscoder`; an iOS app plugs in its own through `AudioConverter.transcoder`.
+public protocol AudioTranscoder: Sendable {
+    var isAvailable: Bool { get }
+    /// With `normalize`, loudness is evened out (EBU R128, -16 LUFS).
+    func transcode(_ input: URL, normalize: Bool) throws -> Data
+    func transcode(data: Data, normalize: Bool) throws -> Data
+}
+
+extension AudioTranscoder {
+    /// Default: goes through a temporary file.
+    public func transcode(data: Data, normalize: Bool) throws -> Data {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-in-\(UUID().uuidString)")
+        try data.write(to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        return try transcode(tmp, normalize: normalize)
+    }
+}
+
+/// MP3 inspection, tag stripping and (through `transcoder`) transcoding to Lunii's audio format:
 /// MP3, 44.1 kHz, mono, no ID3 tags.
 public enum AudioConverter {
     public struct MP3Info: Equatable, Sendable {
@@ -11,8 +30,10 @@ public enum AudioConverter {
     public enum Failure: Error, LocalizedError {
         case ffmpegMissing
         case ffmpegFailed(String)
+        case unavailable
         public var errorDescription: String? {
             switch self {
+            case .unavailable: "La conversion audio n'est pas encore disponible sur iPhone."
             case .ffmpegMissing:
                 "Ce pack contient des sons qui ne sont pas au format MP3 attendu. ffmpeg est introuvable (il est normalement inclus dans Lunii.app)."
             case .ffmpegFailed(let msg): "La conversion audio a échoué : \(msg)"
@@ -70,6 +91,53 @@ public enum AudioConverter {
         return Data(out)
     }
 
+    /// The transcoder used by `transcode`. Set it once, at launch, before any conversion.
+    #if os(macOS)
+    nonisolated(unsafe) public static var transcoder: any AudioTranscoder = FFmpegTranscoder()
+    #else
+    nonisolated(unsafe) public static var transcoder: any AudioTranscoder = UnavailableAudioTranscoder()
+    #endif
+
+    public static var canTranscode: Bool { transcoder.isAvailable }
+
+    /// Error to report when a conversion is required but `canTranscode` is false.
+    static var missingTranscoder: Failure {
+        #if os(macOS)
+        .ffmpegMissing
+        #else
+        .unavailable
+        #endif
+    }
+
+    /// Transcodes any audio file into Lunii's MP3 format (same settings as Lunii.QT).
+    /// With `normalize`, loudness is evened out (EBU R128, -16 LUFS) so every story plays at the same volume.
+    public static func transcode(_ input: URL, normalize: Bool = false) throws -> Data {
+        try transcoder.transcode(input, normalize: normalize)
+    }
+
+    /// Same as `transcode(_:)` for in-memory audio.
+    public static func transcode(data: Data, normalize: Bool) throws -> Data {
+        try transcoder.transcode(data: data, normalize: normalize)
+    }
+
+    #if os(macOS)
+    public static func ffmpegURL() -> URL? { FFmpegTranscoder.ffmpegURL() }
+    #endif
+}
+
+/// Placeholder for platforms without an audio transcoder yet.
+public struct UnavailableAudioTranscoder: AudioTranscoder {
+    public init() {}
+    public var isAvailable: Bool { false }
+    public func transcode(_ input: URL, normalize: Bool) throws -> Data { throw AudioConverter.Failure.unavailable }
+    public func transcode(data: Data, normalize: Bool) throws -> Data { throw AudioConverter.Failure.unavailable }
+}
+
+#if os(macOS)
+/// Transcoding through an ffmpeg executable.
+public struct FFmpegTranscoder: AudioTranscoder {
+    public init() {}
+
     /// The ffmpeg shipped inside Lunii.app comes first (minimal build, see scripts/build-ffmpeg.sh);
     /// then $LUNII_FFMPEG, then a system one (Homebrew…) for development builds.
     public static func ffmpegURL() -> URL? {
@@ -91,12 +159,10 @@ public enum AudioConverter {
         }
     }
 
-    public static var canTranscode: Bool { ffmpegURL() != nil }
+    public var isAvailable: Bool { Self.ffmpegURL() != nil }
 
-    /// Transcodes any audio file into Lunii's MP3 format (same settings as Lunii.QT).
-    /// With `normalize`, loudness is evened out (EBU R128, -16 LUFS) so every story plays at the same volume.
-    public static func transcode(_ input: URL, normalize: Bool = false) throws -> Data {
-        guard let ffmpeg = ffmpegURL() else { throw Failure.ffmpegMissing }
+    public func transcode(_ input: URL, normalize: Bool) throws -> Data {
+        guard let ffmpeg = Self.ffmpegURL() else { throw AudioConverter.Failure.ffmpegMissing }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-\(UUID().uuidString).mp3")
         defer { try? FileManager.default.removeItem(at: out) }
         let p = Process()
@@ -113,16 +179,9 @@ public enum AudioConverter {
         let errData = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         guard p.terminationStatus == 0 else {
-            throw Failure.ffmpegFailed(String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            throw AudioConverter.Failure.ffmpegFailed(String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return try Data(contentsOf: out)
     }
-
-    /// Same as `transcode(_:)` for in-memory audio.
-    public static func transcode(data: Data, normalize: Bool) throws -> Data {
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-in-\(UUID().uuidString)")
-        try data.write(to: tmp)
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        return try transcode(tmp, normalize: normalize)
-    }
 }
+#endif
