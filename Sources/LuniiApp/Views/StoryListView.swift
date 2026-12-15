@@ -78,15 +78,16 @@ struct StoryRow: View {
 struct Thumbnail: View {
     let image: NSImage?
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 6).fill(.quaternary)
-            if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-            } else {
-                Image(systemName: "book.closed").foregroundStyle(.secondary)
+        // The image is an overlay so that it fills the frame without ever changing its size.
+        RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+            .overlay {
+                if let image {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: "book.closed").foregroundStyle(.secondary)
+                }
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
 

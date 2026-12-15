@@ -162,3 +162,23 @@ extension PackReader {
         return PackIdentity(uuid: pack.uuid, format: pack.format.rawValue, title: pack.title ?? catalog?.info(for: pack.uuid)?.title)
     }
 }
+
+extension PackReader {
+    /// A cover for a pack, read from the archive without extracting it: `thumbnail.png`/`_thumbnail.png`,
+    /// else the image of a STUdio pack's first screen. Image data in any ImageIO format (PNG, BMP…).
+    public static func coverImage(_ url: URL) -> Data? {
+        guard let names = try? Archive.list(url) else { return nil }
+        func first(_ base: String) -> String? { names.first { ($0 as NSString).lastPathComponent == base } }
+        for t in ["thumbnail.png", "_thumbnail.png"] {
+            if let e = first(t), let d = try? Archive.read(url, entry: e), !d.isEmpty { return d }
+        }
+        guard let json = first("story.json"), let d = try? Archive.read(url, entry: json),
+              let root = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let stages = root["stageNodes"] as? [[String: Any]] else { return nil }
+        let entry = stages.first { $0["squareOne"] as? Bool == true } ?? stages.first
+        guard let image = entry?["image"] as? String else { return nil }
+        let dir = (json as NSString).deletingLastPathComponent
+        let path = dir.isEmpty ? "assets/\(image)" : "\(dir)/assets/\(image)"
+        return try? Archive.read(url, entry: path)
+    }
+}

@@ -100,6 +100,7 @@ final class AppModel {
             manualRoots.append(URL(fileURLWithPath: args[i + 1]))
         }
         scanDevices()
+        if devices.isEmpty { showingLibrary = true }
         Task { await refreshCatalogIfStale() }
         rescanLibrary()
     }
@@ -189,6 +190,22 @@ final class AppModel {
     }
 
     // MARK: Thumbnails & sizes
+
+    private var libraryThumbnailsRequested = Set<UUID>()
+
+    /// Cover of a library pack: catalog image, else the one inside the archive. Cached in the catalog.
+    func loadLibraryThumbnail(_ item: LibraryPack) {
+        guard let id = item.identity?.uuid, thumbnails[id] == nil, libraryThumbnailsRequested.insert(id).inserted else { return }
+        let catalog = catalog, url = library.url(of: item)
+        Task {
+            if let data = await catalog.thumbnail(for: id), let img = NSImage(data: data) { thumbnails[id] = img; return }
+            let data = await Task.detached { PackReader.coverImage(url) }.value
+            if let data, let img = NSImage(data: data) {
+                thumbnails[id] = img
+                catalog.storeThumbnail(data, for: id)
+            }
+        }
+    }
 
     private func loadThumbnail(_ story: DeviceStory) {
         guard let dev = device else { return }

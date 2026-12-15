@@ -1,0 +1,77 @@
+# Mac app, signed with the personal team and shipped as a notarized DMG (tools/release_mac.sh).
+# The code lives in the Swift package at the repository root; this only wraps it into an app.
+name: Lunii
+options:
+  bundleIdPrefix: com.example
+  developmentLanguage: fr
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+packages:
+  Lunii:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: YOUR_TEAM_ID
+    CODE_SIGN_STYLE: Automatic
+targets:
+  LuniiMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: ../Sources/LuniiApp
+      - path: Resources/Assets.xcassets
+    dependencies:
+      - package: Lunii
+        product: LuniiKit
+    info:
+      path: Supporting/Info.plist
+      properties:
+        CFBundleName: Lunii
+        CFBundleDisplayName: Lunii
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: fr
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHighResolutionCapable: true
+        NSRemovableVolumesUsageDescription: Lunii a besoin d'accéder à la carte de ta Lunii ou de ta Flam pour gérer ses histoires.
+        NSDownloadsFolderUsageDescription: Pour installer les packs que tu as téléchargés.
+        NSDocumentsFolderUsageDescription: Pour ranger ta bibliothèque de packs.
+    settings:
+      base:
+        PRODUCT_NAME: Lunii
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.lunii
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        COMBINE_HIDPI_IMAGES: YES
+    # The minimal ffmpeg (scripts/build-ffmpeg.sh) goes next to the executable, signed like the app
+    # (hardened runtime) so notarization accepts it. Xcode signs the app itself afterwards.
+    postBuildScripts:
+      - name: Embed ffmpeg
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          SRC="${PROJECT_DIR}/../build/ffmpeg/ffmpeg"
+          [ -x "$SRC" ] || "${PROJECT_DIR}/../scripts/build-ffmpeg.sh"
+          DEST="${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}/ffmpeg"
+          cp "$SRC" "$DEST"
+          mkdir -p "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ffmpeg-licenses"
+          cp -R "${PROJECT_DIR}/../build/ffmpeg/LICENSES/" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/ffmpeg-licenses/"
+          if [ -n "${EXPANDED_CODE_SIGN_IDENTITY}" ] && [ "${EXPANDED_CODE_SIGN_IDENTITY}" != "-" ]; then
+            codesign --force --options runtime --timestamp=none --sign "${EXPANDED_CODE_SIGN_IDENTITY}" "$DEST"
+          else
+            codesign --force --options runtime --sign - "$DEST"
+          fi
+schemes:
+  Lunii:
+    build:
+      targets:
+        LuniiMac: all
+    run:
+      config: Debug
+    archive:
+      config: Release

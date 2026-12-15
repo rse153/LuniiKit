@@ -77,8 +77,9 @@ struct LibraryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Thumbnail(image: item.identity.flatMap { model.catalog.cachedThumbnail(for: $0.uuid) }.flatMap(NSImage.init(data:)))
+            Thumbnail(image: item.identity.flatMap { model.thumbnails[$0.uuid] })
                 .frame(width: 48, height: 36)
+                .onAppear { model.loadLibraryThumbnail(item) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.identity.flatMap { $0.title ?? model.catalog.info(for: $0.uuid)?.title } ?? (item.path as NSString).lastPathComponent)
                     .lineLimit(1)
