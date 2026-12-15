@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 extension Data {
@@ -65,4 +66,15 @@ extension UUID {
 
     /// Last 8 hex digits, uppercased: the story directory name on the device.
     public var shortID: String { String(uuidString.replacingOccurrences(of: "-", with: "").suffix(8)) }
+}
+
+extension UUID {
+    /// Deterministic RFC 4122 version 5 UUID (SHA-1, URL namespace) for a non-UUID identifier.
+    public init(nameBased name: String) {
+        let namespace = UUID(uuidString: "6BA7B811-9DAD-11D1-80B4-00C04FD430C8")!
+        var h = Array(Insecure.SHA1.hash(data: namespace.bytes + Data(name.utf8)).prefix(16))
+        h[6] = (h[6] & 0x0F) | 0x50
+        h[8] = (h[8] & 0x3F) | 0x80
+        self = UUID(bytes: Data(h))!
+    }
 }

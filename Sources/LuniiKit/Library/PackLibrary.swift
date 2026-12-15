@@ -117,6 +117,15 @@ public final class PackLibrary: @unchecked Sendable {
 extension PackReader {
     /// Finds a pack's story UUID and title cheaply: only small files are read from the archive.
     public static func identify(_ url: URL, catalog: StoryCatalog? = nil) throws -> PackIdentity {
+        var id = try identifyCore(url, catalog: catalog)
+        if id.title?.isEmpty ?? true {
+            id.title = StoryPack.title(fromFileName: url)
+            catalog?.addThirdParty(uuid: id.uuid, title: id.title, description: nil, thumbnail: nil)
+        }
+        return id
+    }
+
+    static func identifyCore(_ url: URL, catalog: StoryCatalog?) throws -> PackIdentity {
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
         if !isDir.boolValue, let names = try? Archive.list(url) {

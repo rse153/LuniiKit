@@ -39,8 +39,9 @@ public struct StudioStory: Sendable {
         if let i = stages.firstIndex(where: { $0["squareOne"] as? Bool == true }), i > 0 { stages.insert(stages.remove(at: i), at: 0) }
         let actions = root["actionNodes"] as? [[String: Any]] ?? []
 
-        guard let firstID = stages[0]["uuid"] as? String, let id = UUID(flexible: firstID) else { throw Failure("uuid du premier nœud") }
-        uuid = id
+        guard let firstID = stages[0]["uuid"] as? String, !firstID.isEmpty else { throw Failure("uuid du premier nœud") }
+        // Some hand-made packs use a name instead of a UUID: derive a stable one from it.
+        uuid = UUID(flexible: firstID) ?? UUID(nameBased: firstID)
         // Some converters leave placeholders: treat them as "no title" so the catalog's one is used.
         let raw = (root["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         title = ["MISSING_PACK_TITLE", "MISSING_TITLE", "Untitled"].contains(raw) ? "" : raw

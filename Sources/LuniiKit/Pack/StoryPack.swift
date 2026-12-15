@@ -129,3 +129,18 @@ extension Storyteller {
                        ri: readPlain(story, path: "ri"), si: readPlain(story, path: "si"))
     }
 }
+
+extension StoryPack {
+    /// A readable title from the pack's file name ("3+ Les Artistes.zip" → "Les Artistes").
+    public static func title(fromFileName url: URL) -> String {
+        var name = url.deletingPathExtension().lastPathComponent
+        if url.pathExtension.lowercased() == "pk", name.hasSuffix(".plain") { name = String(name.dropLast(6)) }
+        if let r = name.range(of: #"^\d+\+\s*"#, options: .regularExpression) { name.removeSubrange(r) }
+        return name.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Title to show: the pack's own, else the catalog's, else the file name.
+    public func displayTitle(catalog: StoryCatalog?) -> String {
+        title ?? catalog?.info(for: uuid)?.title ?? Self.title(fromFileName: source)
+    }
+}

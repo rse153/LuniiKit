@@ -41,6 +41,19 @@ public final class StoryCatalog: @unchecked Sendable {
         }
     }
 
+    static func normalizedTitle(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "fr_FR"))
+            .replacingOccurrences(of: "’", with: "'")
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// Official stories whose title matches exactly (case, accents and punctuation ignored).
+    public func officialUUIDs(titled title: String) -> [UUID] {
+        let q = Self.normalizedTitle(title)
+        guard !q.isEmpty else { return [] }
+        return lock.withLock { official.filter { Self.normalizedTitle($0.value.title) == q }.map(\.key) }
+    }
+
     public func search(_ text: String) -> [(UUID, StoryInfo)] {
         let q = text.lowercased()
         return lock.withLock { Array(official) + Array(thirdParty) }

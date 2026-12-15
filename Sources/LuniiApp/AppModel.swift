@@ -87,6 +87,7 @@ final class AppModel {
 
     init() {
         Prefs.register()
+        PackReader.catalog = catalog
         let nc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

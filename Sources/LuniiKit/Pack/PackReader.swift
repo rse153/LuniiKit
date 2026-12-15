@@ -112,7 +112,9 @@ public enum PackReader {
     private static func readLuniiDirectory(_ dir: URL, root: String, files: [String], source: URL) throws -> StoryPack {
         let rootURL = root.isEmpty ? dir : dir.appendingPathComponent(root)
         let name = root.isEmpty ? source.deletingPathExtension().lastPathComponent : (root as NSString).lastPathComponent
-        guard let uuid = UUID(flexible: name) ?? uuidSuffix(of: source.deletingPathExtension().lastPathComponent) else {
+        // Folders are normally named after the UUID; some packs use the story title instead.
+        guard let uuid = UUID(flexible: name) ?? uuidSuffix(of: source.deletingPathExtension().lastPathComponent)
+                ?? uniqueOfficialMatch(name) ?? uniqueOfficialMatch(StoryPack.title(fromFileName: source)) else {
             throw Failure("Impossible de trouver l'UUID de l'histoire (le dossier devrait porter son UUID).")
         }
         let inRoot = files.filter { root.isEmpty || $0.hasPrefix(root + "/") }.map { relative($0, to: root) }
@@ -158,6 +160,15 @@ public enum PackReader {
     /// Lunii.QT backup names look like `<SNU>.<name>.<SHORT>.zip`; the full UUID is unknown there.
     private static func uuidSuffix(of name: String) -> UUID? {
         name.split(separator: ".").reversed().lazy.compactMap { UUID(flexible: String($0)) }.first
+    }
+
+    /// Catalog used to recognise official stories by title. Loaded on first use.
+    nonisolated(unsafe) public static var catalog: StoryCatalog?
+
+    private static func uniqueOfficialMatch(_ title: String) -> UUID? {
+        if catalog == nil { catalog = StoryCatalog() }
+        let found = catalog!.officialUUIDs(titled: title)
+        return found.count == 1 ? found[0] : nil
     }
 
     private static func checkNodeFiles(_ files: [StoryPack.File]) throws {

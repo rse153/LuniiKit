@@ -108,7 +108,7 @@ struct Inspect: ParsableCommand {
         let p = try PackReader.open(URL(fileURLWithPath: pack))
         print("Format      : \(p.format.rawValue)")
         print("UUID        : \(p.uuid.uuidString)")
-        print("Titre       : \(p.title ?? catalog.info(for: p.uuid)?.title ?? "—")")
+        print("Titre       : \(p.displayTitle(catalog: catalog))")
         print("Fichiers    : \(p.files.count), \(size(p.estimatedSize))")
         print("Mode nuit   : \(p.nightMode ? "oui" : "non")")
         if p.needsTranscoding {

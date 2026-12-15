@@ -235,7 +235,7 @@ public final class Storyteller: @unchecked Sendable {
             throw AudioConverter.missingTranscoder
         }
         if let reason = incompatibility(with: pack) { throw StorytellerError.incompatible(reason) }
-        let name = pack.title ?? catalog?.info(for: pack.uuid)?.title ?? pack.uuid.uuidString
+        let name = pack.displayTitle(catalog: catalog)
         if stories.contains(where: { $0.uuid == pack.uuid }) { throw StorytellerError.alreadyInstalled(name) }
         let needed = pack.estimatedSize + 1_000_000
         if needed > freeSpace { throw StorytellerError.notEnoughSpace(needed: needed, available: freeSpace) }
@@ -277,7 +277,8 @@ public final class Storyteller: @unchecked Sendable {
         stories.append(DeviceStory(uuid: pack.uuid, hidden: false, nightMode: supportsNightMode && pack.nightMode))
         try writeIndex()
         if !pack.format.isDeviceBound {
-            catalog?.addThirdParty(uuid: pack.uuid, title: pack.title, description: pack.description, thumbnail: pack.thumbnail)
+            catalog?.addThirdParty(uuid: pack.uuid, title: pack.title ?? StoryPack.title(fromFileName: pack.source),
+                                   description: pack.description, thumbnail: pack.thumbnail)
         }
         progress?(ProgressEvent(message: "Terminé", completed: total, total: total))
     }

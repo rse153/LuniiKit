@@ -114,7 +114,20 @@ public struct BSDTarArchiveBackend: ArchiveBackend {
 
     public func extract(_ archive: URL, into dest: URL) throws {
         // bsdtar refuses absolute paths and ".." components by default (no -P).
-        try run(["-x", "-f", archive.path, "-C", dest.path, "--no-same-owner", "--no-same-permissions"])
+        let args = ["-x", "-f", archive.path, "-C", dest.path, "--no-same-owner", "--no-same-permissions"]
+        do {
+            try run(args)
+        } catch let e as Archive.Failure where Self.isCharsetError(e) {
+            // Old Windows zips store names in a DOS code page (e.g. "à" as 0x85): decode them as CP850.
+            for item in (try? FileManager.default.contentsOfDirectory(at: dest, includingPropertiesForKeys: nil)) ?? [] {
+                try? FileManager.default.removeItem(at: item)
+            }
+            try run(["--options", "hdrcharset=CP850"] + args)
+        }
+    }
+
+    static func isCharsetError(_ e: Archive.Failure) -> Bool {
+        e.errorDescription?.contains("Illegal byte sequence") == true
     }
 
     public func list(_ archive: URL) throws -> [String] {

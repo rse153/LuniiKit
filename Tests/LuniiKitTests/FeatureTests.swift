@@ -117,3 +117,43 @@ final class NormalizeTests: XCTestCase {
         XCTAssertEqual(dev.problems(in: dev.directory(of: dev.stories[0])), [])
     }
 }
+
+final class RealWorldPackTests: XCTestCase {
+    /// Old Windows zips store names in a DOS code page: extraction must still work.
+    func testDOSEncodedZipNames() throws {
+        let dir = try Archive.extract(Fixtures.url("cp850.zip"))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["Histoire à tester"])
+    }
+
+    func testNameBasedUUIDIsStableV5() {
+        let a = UUID(nameBased: "Les artistes"), b = UUID(nameBased: "Les artistes")
+        XCTAssertEqual(a, b)
+        XCTAssertNotEqual(a, UUID(nameBased: "Les Artistes "))
+        XCTAssertEqual(a.uuidString.dropFirst(14).first, "5")
+        // RFC 4122 example: python uuid.uuid5(NAMESPACE_URL, "x")
+        XCTAssertEqual(UUID(nameBased: "x").uuidString.lowercased(), "4cd605e7-afa2-5360-b5b9-c5e9fb5c76f4")
+    }
+
+    func testTitleFromFileName() {
+        XCTAssertEqual(StoryPack.title(fromFileName: URL(fileURLWithPath: "/x/3+ Les Artistes.zip")), "Les Artistes")
+        XCTAssertEqual(StoryPack.title(fromFileName: URL(fileURLWithPath: "/x/Ernest_et_Celestine_vol_2.7z")), "Ernest et Celestine vol 2")
+        XCTAssertEqual(StoryPack.title(fromFileName: URL(fileURLWithPath: "/x/Mon histoire.plain.pk")), "Mon histoire")
+    }
+
+    func testStudioNonUUIDEntryAndMissingTitle() throws {
+        let json = """
+        {"format":"v1","version":1,"title":"MISSING_PACK_TITLE","stageNodes":[
+          {"uuid":"Les artistes","squareOne":true,"image":null,"audio":"a.mp3","okTransition":null,"homeTransition":null}],
+         "actionNodes":[]}
+        """
+        let s = try StudioStory(json: Data(json.utf8))
+        XCTAssertEqual(s.uuid, UUID(nameBased: "Les artistes"))
+        XCTAssertEqual(s.title, "")
+    }
+
+    func testOfficialTitleMatchIgnoresAccentsAndPunctuation() {
+        XCTAssertEqual(StoryCatalog.normalizedTitle("Pat' Patrouille à la rescousse des animaux !"),
+                       StoryCatalog.normalizedTitle("Pat Patrouille a la rescousse des animaux"))
+    }
+}
