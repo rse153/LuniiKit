@@ -75,15 +75,18 @@ public enum AudioConverter {
     public static var canTranscode: Bool { ffmpegURL() != nil }
 
     /// Transcodes any audio file into Lunii's MP3 format (same settings as Lunii.QT).
-    public static func transcode(_ input: URL) throws -> Data {
+    /// With `normalize`, loudness is evened out (EBU R128, -16 LUFS) so every story plays at the same volume.
+    public static func transcode(_ input: URL, normalize: Bool = false) throws -> Data {
         guard let ffmpeg = ffmpegURL() else { throw Failure.ffmpegMissing }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-\(UUID().uuidString).mp3")
         defer { try? FileManager.default.removeItem(at: out) }
         let p = Process()
         p.executableURL = ffmpeg
-        p.arguments = ["-nostdin", "-loglevel", "error", "-y", "-threads", "0", "-i", input.path,
-                       "-map", "0:a", "-c:a", "libmp3lame", "-ar", "44100", "-ac", "1", "-q:a", "5",
-                       "-map_metadata", "-1", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", out.path]
+        var args = ["-nostdin", "-loglevel", "error", "-y", "-threads", "0", "-i", input.path, "-map", "0:a"]
+        if normalize { args += ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"] }
+        args += ["-c:a", "libmp3lame", "-ar", "44100", "-ac", "1", "-q:a", "5",
+                 "-map_metadata", "-1", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", out.path]
+        p.arguments = args
         let err = Pipe()
         p.standardError = err
         p.standardOutput = FileHandle.nullDevice
@@ -94,5 +97,13 @@ public enum AudioConverter {
             throw Failure.ffmpegFailed(String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return try Data(contentsOf: out)
+    }
+
+    /// Same as `transcode(_:)` for in-memory audio.
+    public static func transcode(data: Data, normalize: Bool) throws -> Data {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-in-\(UUID().uuidString)")
+        try data.write(to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        return try transcode(tmp, normalize: normalize)
     }
 }

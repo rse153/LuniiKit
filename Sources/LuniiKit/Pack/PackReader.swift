@@ -71,7 +71,7 @@ public enum PackReader {
 
     private static let luniiNodeFiles: Set<String> = ["ni", "li", "ri", "si", "nm"]
 
-    private static func isLuniiStoryFile(_ rel: String) -> Bool {
+    static func isLuniiStoryFile(_ rel: String) -> Bool {
         let p = luniiDevicePath(rel)
         return luniiNodeFiles.contains(p) || p.hasPrefix("rf/") || p.hasPrefix("sf/")
     }

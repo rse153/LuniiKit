@@ -1,0 +1,119 @@
+import XCTest
+@testable import LuniiKit
+
+final class BackupTests: XCTestCase {
+    func testIncrementalBackupRestoreAndTransfer() throws {
+        let s = try Sandbox()
+        let dev = try s.device("v2")
+        try dev.install(try PackReader.open(Fixtures.url("studio.zip")))
+        let id = dev.stories[0].uuid
+
+        let b1 = try CardBackups.create(dev, paths: s.paths, keep: 2)
+        XCTAssertEqual(b1.storyCount, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: b1.url.appendingPathComponent(".content/\(id.shortID)/ni").path))
+        // Second backup: unchanged files are hard links (same inode).
+        Thread.sleep(forTimeInterval: 1.1)
+        let b2 = try CardBackups.create(dev, paths: s.paths, keep: 2)
+        let ino = { (u: URL) in (try? FileManager.default.attributesOfItem(atPath: u.appendingPathComponent(".content/\(id.shortID)/ni").path)[.systemFileNumber] as? Int) }
+        XCTAssertEqual(ino(b1.url), ino(b2.url))
+        XCTAssertEqual(CardBackups.list(serial: dev.serial, paths: s.paths).count, 2)
+
+        // Wipe the card's stories, then restore.
+        try dev.remove([id])
+        try dev.saveConfig({ var c = dev.config!; c.nightModeEnabled = true; return c }())
+        try CardBackups.restore(b2, to: dev)
+        XCTAssertEqual(dev.stories.map(\.uuid), [id])
+        XCTAssertEqual(dev.problems(in: dev.directory(of: dev.stories[0])), [])
+        XCTAssertFalse(dev.config!.nightModeEnabled)
+
+        // Restore refuses another device; transfer reinstalls on it instead.
+        let other = try s.device("v3md7")
+        XCTAssertThrowsError(try CardBackups.restore(b2, to: other))
+        let catalog = s.catalog
+        let report = try CardBackups.transfer(b2, to: other, catalog: catalog, keys: s.keys)
+        XCTAssertEqual(report.installed, [id])
+        XCTAssertEqual(other.problems(in: other.directory(of: other.stories[0])), [])
+        XCTAssertEqual(try other.readPlain(other.stories[0], path: "sf/000/00000001"), try dev.readPlain(dev.stories[0], path: "sf/000/00000001"))
+
+        // keep = 2: a third backup drops the oldest.
+        Thread.sleep(forTimeInterval: 1.1)
+        try CardBackups.create(dev, paths: s.paths, keep: 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: b1.url.path))
+    }
+}
+
+final class CollectionTests: XCTestCase {
+    func testApplyCollection() throws {
+        let s = try Sandbox()
+        let dev = try s.device("flam")
+        try dev.install(try PackReader.open(Fixtures.url("studio.zip")))
+        // A second story: the same pack under another UUID.
+        var other = try dev.plainPack(of: dev.stories[0], catalog: nil)
+        other.uuid = UUID()
+        try dev.install(other)
+        let (a, b) = (dev.stories[0].uuid, dev.stories[1].uuid)
+
+        let evening = StoryCollection(name: "Le soir", stories: [b, UUID()])
+        let missing = try dev.apply(evening)
+        XCTAssertEqual(missing.count, 1)
+        XCTAssertEqual(dev.stories.map(\.uuid), [b, a])
+        XCTAssertEqual(dev.stories.map(\.hidden), [false, true])
+        XCTAssertEqual(dev.activeCollection(in: [evening])?.name, "Le soir")
+        try dev.apply(StoryCollection(name: "Tout", stories: [a, b]))
+        XCTAssertEqual(dev.stories.map(\.hidden), [false, false])
+
+        let store = CollectionStore(paths: s.paths)
+        try store.save([evening], serial: dev.serial)
+        XCTAssertEqual(store.load(serial: dev.serial), [evening])
+    }
+}
+
+final class LibraryTests: XCTestCase {
+    func testIdentifyAndScan() throws {
+        let s = try Sandbox()
+        let catalog = s.catalog
+        let zip = try PackReader.identify(Fixtures.url("studio.zip"), catalog: catalog)
+        let sevenZ = try PackReader.identify(Fixtures.url("studio.7z"), catalog: catalog)
+        XCTAssertEqual(zip, sevenZ)
+        XCTAssertEqual(zip.title, "Histoire de test éàü")
+        XCTAssertNotNil(catalog.cachedThumbnail(for: zip.uuid))
+
+        let lib = PackLibrary(folder: s.dir.appendingPathComponent("Bibliothèque"), paths: s.paths)
+        XCTAssertNotNil(try lib.add(Fixtures.url("studio.zip"), catalog: catalog))
+        XCTAssertNil(try lib.add(Fixtures.url("studio.7z"), catalog: catalog), "same story already in the library")
+        let items = lib.scan(catalog: catalog)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(lib.item(for: zip.uuid)?.identity?.title, zip.title)
+        // A fresh instance reuses the cached index.
+        XCTAssertEqual(PackLibrary(folder: lib.folder, paths: s.paths).items.count, 1)
+    }
+
+    func testCardReport() throws {
+        let s = try Sandbox()
+        let dev = try s.device("v2")
+        try dev.install(try PackReader.open(Fixtures.url("studio.zip")))
+        var copy = try dev.plainPack(of: dev.stories[0], catalog: nil)
+        copy.uuid = UUID()
+        let catalog = s.catalog
+        catalog.addThirdParty(uuid: dev.stories[0].uuid, title: "Même titre", description: nil, thumbnail: nil)
+        catalog.addThirdParty(uuid: copy.uuid, title: "même TITRE", description: nil, thumbnail: nil)
+        try dev.install(copy)
+        let r = CardReport(device: dev, catalog: catalog, library: nil, backup: nil)
+        XCTAssertEqual(r.entries.count, 2)
+        XCTAssertEqual(r.duplicates.count, 1)
+        XCTAssertEqual(r.unprotected.count, 2)
+        XCTAssertGreaterThan(r.storiesSize, 0)
+    }
+}
+
+final class NormalizeTests: XCTestCase {
+    func testNormalizedInstallKeepsLuniiFormat() throws {
+        try XCTSkipUnless(AudioConverter.canTranscode, "ffmpeg absent")
+        let s = try Sandbox()
+        let dev = try s.device("v2")
+        try dev.install(try PackReader.open(Fixtures.url("studio.zip")), options: InstallOptions(normalizeVolume: true))
+        let sound = try dev.readPlain(dev.stories[0], path: "sf/000/00000000")
+        XCTAssertEqual(AudioConverter.inspectMP3(sound), .init(sampleRate: 44100, mono: true))
+        XCTAssertEqual(dev.problems(in: dev.directory(of: dev.stories[0])), [])
+    }
+}

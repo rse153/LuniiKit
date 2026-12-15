@@ -37,6 +37,19 @@ public enum Archive {
         return dest
     }
 
+    /// Entry names of an archive.
+    public static func list(_ archive: URL) throws -> [String] {
+        String(decoding: try run(["-t", "-f", archive.path]), as: UTF8.self)
+            .split(whereSeparator: \.isNewline).map(String.init).filter { !$0.hasSuffix("/") }
+    }
+
+    /// Content of one (small) entry, without extracting the rest.
+    public static func read(_ archive: URL, entry: String) throws -> Data {
+        // bsdtar treats names as patterns: refuse names that would match something else.
+        guard !entry.contains(where: { "*?[]\\".contains($0) }) else { throw Failure(errorDescription: "Nom d'entrée non pris en charge") }
+        return try run(["-x", "-O", "-f", archive.path, entry])
+    }
+
     /// Creates a zip of `entries` (paths relative to `base`).
     public static func createZip(at output: URL, from base: URL, entries: [String]) throws {
         try? FileManager.default.removeItem(at: output)
@@ -52,19 +65,27 @@ public enum Archive {
         }
     }
 
-    private static func run(_ args: [String]) throws {
+    @discardableResult
+    private static func run(_ args: [String]) throws -> Data {
         let p = Process()
         p.executableURL = bsdtar
         p.arguments = args
         let err = Pipe()
+        let out = Pipe()
         p.standardError = err
-        p.standardOutput = FileHandle.nullDevice
+        p.standardOutput = out
         try p.run()
-        let msg = err.fileHandleForReading.readDataToEndOfFile()
+        // Read both pipes concurrently so a large output can't block the process.
+        nonisolated(unsafe) var msg = Data()
+        let reader = Thread { msg = err.fileHandleForReading.readDataToEndOfFile() }
+        reader.start()
+        let output = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        while !reader.isFinished { usleep(1000) }
         guard p.terminationStatus == 0 else {
             let text = String(decoding: msg, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             throw Failure(errorDescription: "Archive illisible : \(text.isEmpty ? "erreur \(p.terminationStatus)" : text)")
         }
+        return output
     }
 }

@@ -186,6 +186,10 @@ public final class StoryCatalog: @unchecked Sendable {
         try? data.write(to: thumbnailURL(uuid), options: .atomic)
     }
 
+    public func storeThumbnailIfMissing(_ data: Data, for uuid: UUID) {
+        if !FileManager.default.fileExists(atPath: thumbnailURL(uuid).path) { storeThumbnail(data, for: uuid) }
+    }
+
     public func cachedThumbnail(for uuid: UUID) -> Data? {
         if let d = try? Data(contentsOf: thumbnailURL(uuid)) { return d }
         return try? Data(contentsOf: AppPaths.legacyLuniiQt.appendingPathComponent("cache/\(uuid.uuidString)"))

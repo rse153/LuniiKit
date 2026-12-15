@@ -38,6 +38,12 @@ public enum StorytellerError: Error, LocalizedError {
     }
 }
 
+public struct InstallOptions: Sendable {
+    /// Re-encode every sound with loudness normalization (needs ffmpeg).
+    public var normalizeVolume = false
+    public init(normalizeVolume: Bool = false) { self.normalizeVolume = normalizeVolume }
+}
+
 /// A Lunii (v1, v2, v3) or Flam mounted on this Mac.
 public final class Storyteller: @unchecked Sendable {
     public enum Device: Sendable {
@@ -76,6 +82,12 @@ public final class Storyteller: @unchecked Sendable {
     }
 
     public var isFlam: Bool { if case .flam = device { true } else { false } }
+
+    /// Re-reads the index (after the card was changed outside of this object).
+    public func reload() throws {
+        stories = readIndex()
+        if !isFlam { config = (try? Data(contentsOf: root.appendingPathComponent(".cfg"))).map(LuniiConfig.init(data:)) ?? LuniiConfig() }
+    }
 
     public var modelName: String {
         switch device {
@@ -217,7 +229,11 @@ public final class Storyteller: @unchecked Sendable {
 
     /// Installs a pack. Files are written to a temporary directory first, then moved in place,
     /// so an interrupted install never leaves a half-written story in the index.
-    public func install(_ pack: StoryPack, catalog: StoryCatalog? = nil, progress: ProgressHandler? = nil) throws {
+    public func install(_ pack: StoryPack, catalog: StoryCatalog? = nil, options: InstallOptions = InstallOptions(),
+                        progress: ProgressHandler? = nil) throws {
+        if options.normalizeVolume, !pack.format.isDeviceBound, !pack.format.isFlamNative, !AudioConverter.canTranscode {
+            throw AudioConverter.Failure.ffmpegMissing
+        }
         if let reason = incompatibility(with: pack) { throw StorytellerError.incompatible(reason) }
         let name = pack.title ?? catalog?.info(for: pack.uuid)?.title ?? pack.uuid.uuidString
         if stories.contains(where: { $0.uuid == pack.uuid }) { throw StorytellerError.alreadyInstalled(name) }
@@ -238,7 +254,11 @@ public final class Storyteller: @unchecked Sendable {
         for (i, file) in pack.files.enumerated() {
             try Task.checkCancellation()
             progress?(ProgressEvent(message: file.path, completed: i, total: total))
-            var data = try transform(file)
+            let normalize = options.normalizeVolume && file.path.hasPrefix("sf/") && !pack.format.isDeviceBound && !pack.format.isFlamNative
+            var data = try transform(file, normalize: normalize)
+            if normalize, case .audio = file.transform {} else if normalize {
+                data = try AudioConverter.transcode(data: data, normalize: true)
+            }
             if file.encrypt, let cipher { data = cipher.encryptHeader(data) }
             if file.path == "ri" { encryptedRI = data }
             let dest = tmp.appendingPathComponent(file.path)
@@ -274,7 +294,7 @@ public final class Storyteller: @unchecked Sendable {
         }
     }
 
-    private func transform(_ file: StoryPack.File) throws -> Data {
+    private func transform(_ file: StoryPack.File, normalize: Bool = false) throws -> Data {
         switch file.transform {
         case .none:
             return try file.payload.load()
@@ -284,9 +304,9 @@ public final class Storyteller: @unchecked Sendable {
             return try ImageConverter.toLuniiBitmap(try file.payload.load())
         case .audio(let name):
             let data = try file.payload.load()
-            if AudioConverter.needsTranscoding(fileName: name, data: data) {
-                guard case .file(let url) = file.payload else { throw AudioConverter.Failure.ffmpegMissing }
-                return try AudioConverter.transcode(url)
+            if normalize || AudioConverter.needsTranscoding(fileName: name, data: data) {
+                if case .file(let url) = file.payload { return try AudioConverter.transcode(url, normalize: normalize) }
+                return try AudioConverter.transcode(data: data, normalize: normalize)
             }
             return AudioConverter.stripTags(data)
         case .flamWholeFile(let from):
