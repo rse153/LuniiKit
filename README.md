@@ -79,6 +79,13 @@ Sources/LuniiApp   app SwiftUI
 Tests/             tests sur cartes SD simulées (v2, v3 md6/md7, Flam) et vecteurs de chiffrement de référence
 ```
 
+## Conformité avec Lunii.QT
+
+`scripts/conformance/run.sh` installe les mêmes packs (STUdio zip/7z, `.plain.pk`, v2 chiffré) avec Lunii.QT
+et avec ce projet sur des cartes simulées (Lunii v2, v3 `.md` v6 et v7, Flam) puis compare les cartes
+**octet par octet** : les 16 combinaisons sont identiques. Seule différence voulue : en 7z, Lunii.QT oublie de
+retirer les tags ID3 des sons ; ici ils sont retirés comme pour les zip.
+
 ## Pas encore fait
 
 - Téléchargement des firmwares (nécessite le compte Luniistore)
