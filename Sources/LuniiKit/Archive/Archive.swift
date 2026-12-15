@@ -1,7 +1,7 @@
 import Foundation
 
 /// Low-level archive access. On macOS the default is `BSDTarArchiveBackend` (the system's bsdtar);
-/// an iOS app plugs in its own implementation through `Archive.backend`.
+/// elsewhere (iOS) `SwiftArchiveBackend` (zip, 7z, tar). Replaceable through `Archive.backend`.
 public protocol ArchiveBackend: Sendable {
     /// Extracts every entry of `archive` into `dest` (an existing, empty directory).
     /// Entries must never land outside `dest`: use `Archive.destination(of:in:)` to resolve their paths.
@@ -27,7 +27,7 @@ public enum Archive {
     #if os(macOS)
     nonisolated(unsafe) public static var backend: any ArchiveBackend = BSDTarArchiveBackend()
     #else
-    nonisolated(unsafe) public static var backend: any ArchiveBackend = UnavailableArchiveBackend()
+    nonisolated(unsafe) public static var backend: any ArchiveBackend = SwiftArchiveBackend()
     #endif
 
     /// Extensions accepted as story packs.

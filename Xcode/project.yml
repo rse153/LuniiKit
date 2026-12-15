@@ -6,6 +6,7 @@ options:
   developmentLanguage: fr
   deploymentTarget:
     macOS: "14.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 packages:
   Lunii:
@@ -71,7 +72,53 @@ targets:
           else
             codesign --force --options runtime --sign - "$DEST"
           fi
+  # iPhone app: the Lunii is reached through the Files app (USB-C mass storage). Built and installed
+  # with tools/deploy_iphone.sh. Uses LuniiKit's pure-Swift archive backend and the LAME transcoder.
+  LuniiPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: ../Phone/Sources
+      - path: ../Phone/Resources/Assets.xcassets
+    dependencies:
+      - package: Lunii
+        product: LuniiKit
+    info:
+      path: ../Phone/Supporting/Info.plist
+      properties:
+        CFBundleName: Lunii
+        CFBundleDisplayName: Lunii
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: fr
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: false
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_NAME: Lunii
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.lunii.ios
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
 schemes:
+  LuniiPhone:
+    build:
+      targets:
+        LuniiPhone: all
+    run:
+      config: Debug
+    archive:
+      config: Release
   Lunii:
     build:
       targets:
