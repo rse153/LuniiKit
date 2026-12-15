@@ -5,11 +5,14 @@ public struct PackIdentity: Codable, Sendable, Hashable {
     public var uuid: UUID
     public var format: String
     public var title: String?
+    /// Whether the story supports the device's night mode (nil: unknown, from an older index).
+    public var nightMode: Bool?
 
-    public init(uuid: UUID, format: String, title: String?) {
+    public init(uuid: UUID, format: String, title: String?, nightMode: Bool? = nil) {
         self.uuid = uuid
         self.format = format
         self.title = title
+        self.nightMode = nightMode
     }
 }
 
@@ -68,7 +71,8 @@ public final class PackLibrary: @unchecked Sendable {
         var next: [String: LibraryPack] = [:]
         for (i, (rel, url, size, date)) in found.enumerated() {
             progress?(ProgressEvent(message: rel, completed: i, total: found.count))
-            if let old = lock.withLock({ cache[rel] }), old.size == size, abs(old.modified.timeIntervalSince(date)) < 1 {
+            if let old = lock.withLock({ cache[rel] }), old.size == size, abs(old.modified.timeIntervalSince(date)) < 1,
+               old.identity == nil || old.identity?.nightMode != nil {
                 next[rel] = old
                 continue
             }
@@ -137,7 +141,7 @@ extension PackReader {
                 if !story.title.isEmpty, catalog?.isOfficial(story.uuid) != true {
                     catalog?.addThirdParty(uuid: story.uuid, title: story.title, description: story.description, thumbnail: nil)
                 }
-                return PackIdentity(uuid: story.uuid, format: StoryPack.Format.studio.rawValue, title: title)
+                return PackIdentity(uuid: story.uuid, format: StoryPack.Format.studio.rawValue, title: title, nightMode: story.nightMode)
             }
             if let bin = first("uuid.bin"), let data = try? Archive.read(url, entry: bin), let id = UUID(bytes: data.prefix(16)) {
                 var title: String?
@@ -148,18 +152,21 @@ extension PackReader {
                 }
                 if let thumb = first("_thumbnail.png"), let t = try? Archive.read(url, entry: thumb) { catalog?.storeThumbnailIfMissing(t, for: id) }
                 let fmt = names.contains { $0.hasSuffix(".lua") } ? StoryPack.Format.flamPlain : .luniiPlain
-                return PackIdentity(uuid: id, format: fmt.rawValue, title: title ?? catalog?.info(for: id)?.title)
+                return PackIdentity(uuid: id, format: fmt.rawValue, title: title ?? catalog?.info(for: id)?.title,
+                                    nightMode: names.contains { ($0 as NSString).lastPathComponent == "nm" })
             }
             // Encrypted story directory: the folder carries the UUID.
             if let ni = names.first(where: { ($0 as NSString).lastPathComponent == "ni" }) {
                 let dir = ((ni as NSString).deletingLastPathComponent as NSString).lastPathComponent
                 if let id = UUID(flexible: dir) {
-                    return PackIdentity(uuid: id, format: StoryPack.Format.luniiEncrypted.rawValue, title: catalog?.info(for: id)?.title)
+                    return PackIdentity(uuid: id, format: StoryPack.Format.luniiEncrypted.rawValue, title: catalog?.info(for: id)?.title,
+                                        nightMode: names.contains { ($0 as NSString).lastPathComponent == "nm" })
                 }
             }
         }
         let pack = try open(url)
-        return PackIdentity(uuid: pack.uuid, format: pack.format.rawValue, title: pack.title ?? catalog?.info(for: pack.uuid)?.title)
+        return PackIdentity(uuid: pack.uuid, format: pack.format.rawValue, title: pack.title ?? catalog?.info(for: pack.uuid)?.title,
+                            nightMode: pack.nightMode)
     }
 }
 

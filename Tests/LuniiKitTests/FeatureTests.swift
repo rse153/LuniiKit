@@ -157,3 +157,34 @@ final class RealWorldPackTests: XCTestCase {
                        StoryCatalog.normalizedTitle("Pat Patrouille a la rescousse des animaux"))
     }
 }
+
+final class MediaRegressionTests: XCTestCase {
+    /// OGG data can contain an MPEG frame marker by chance: it must not pass for MP3.
+    func testOggIsNotMP3() {
+        var ogg = Data("OggS".utf8) + Data(count: 60)
+        ogg += Data([0xFF, 0xFB, 0x90, 0xC4]) + Data(count: 100)
+        XCTAssertNotNil(AudioConverter.inspectMP3(ogg), "the loose scan finds a marker")
+        XCTAssertFalse(AudioConverter.looksLikeMP3(ogg))
+        XCTAssertTrue(AudioConverter.needsTranscoding(fileName: "a.mp3", data: ogg))
+        XCTAssertTrue(AudioConverter.looksLikeMP3(AudioConverter.silence))
+    }
+
+    /// Official Lunii images use RLE4 absolute runs (and a palette declared as "0 colours").
+    func testRLE4AbsoluteRuns() throws {
+        // 4×2 image: bottom row via an absolute run of 4 pixels (1,2,3,4), top row via an encoded run.
+        var bmp = Data("BM".utf8)
+        let palette = Data((0..<16).flatMap { k -> [UInt8] in let g = UInt8(k * 17); return [g, g, g, 0] })
+        let pixels = Data([0x00, 0x04, 0x12, 0x34, 0x00, 0x00,   // absolute: 4 px, 2 bytes, word-aligned
+                           0x04, 0xFF,                         // encoded: 4 px of 15
+                           0x00, 0x00, 0x00, 0x01])            // end of line, end of bitmap
+        let offset = 14 + 40 + palette.count
+        bmp.appendLE(UInt32(offset + pixels.count)); bmp.appendLE(UInt32(0)); bmp.appendLE(UInt32(offset))
+        bmp.appendLE(UInt32(40)); bmp.appendLE(Int32(4)); bmp.appendLE(Int32(2)); bmp.appendLE(UInt16(1)); bmp.appendLE(UInt16(4))
+        bmp.appendLE(UInt32(2)); bmp.appendLE(UInt32(pixels.count)); bmp.appendLE(UInt32(0)); bmp.appendLE(UInt32(0))
+        bmp.appendLE(UInt32(0)); bmp.appendLE(UInt32(0))
+        bmp += palette + pixels
+        let rows = try XCTUnwrap(ImageConverter.decodeRLE4(bmp))
+        XCTAssertEqual(rows, [[15, 15, 15, 15], [1, 2, 3, 4]])
+        XCTAssertNotNil(ImageConverter.cgImage(fromLuniiBitmap: bmp))
+    }
+}

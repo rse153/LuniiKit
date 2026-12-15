@@ -6,6 +6,27 @@ public struct StoryInfo: Sendable, Hashable {
     public var author: String?
     public var imageURL: URL?
     public var official: Bool
+    /// Extra details from the official catalog (nil/empty for other stories).
+    public var subtitle: String?
+    public var ageMin: Int?
+    public var duration: TimeInterval?
+    public var authors: [String] = []
+    public var tellers: [String] = []
+    public var keywords: [String] = []
+    public var nightMode: Bool?
+
+    public init(title: String, description: String, author: String?, imageURL: URL?, official: Bool) {
+        self.title = title
+        self.description = description
+        self.author = author
+        self.imageURL = imageURL
+        self.official = official
+    }
+
+    /// Text searched by the library filter.
+    public var searchableText: String {
+        ([title, subtitle ?? "", description] + authors + tellers + keywords).joined(separator: " ")
+    }
 }
 
 /// Story names and pictures: the official Lunii catalog plus a local third-party catalog
@@ -114,10 +135,23 @@ public final class StoryCatalog: @unchecked Sendable {
                     }
                 }
             }
-            var author: String?
-            if let authors = v["authors"] as? [String: Any], let first = authors.keys.sorted().first,
-               let a = authors[first] as? [String: Any] { author = a["name"] as? String }
-            out[id] = StoryInfo(title: title, description: stripHTML(desc), author: author, imageURL: image, official: true)
+            func names(_ key: String) -> [String] {
+                ((v[key] as? [String: Any]) ?? [:]).sorted { $0.key < $1.key }
+                    .compactMap { ($0.value as? [String: Any])?["name"] as? String }
+            }
+            var info = StoryInfo(title: title, description: stripHTML(desc), author: names("authors").first, imageURL: image, official: true)
+            info.authors = names("authors")
+            info.tellers = names("tellers")
+            info.keywords = (v["keywords"] as? String ?? "").split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if let a = v["age_min"] as? Int, a >= 0 { info.ageMin = a }
+            if let d = v["duration"] as? Double, d > 0 { info.duration = d / 1000 }
+            info.nightMode = v["night_mode_playable"] as? Bool
+            if let loc = (v["locales_available"] as? [String: Any]).flatMap({ l in ["fr_FR", "fr", "en_GB", "en_US"].first { l[$0] != nil } }),
+               let sub = ((v["localized_infos"] as? [String: Any])?[loc] as? [String: Any])?["subtitle"] as? String, !sub.isEmpty {
+                info.subtitle = sub
+            } else if let sub = v["subtitle"] as? String, !sub.isEmpty { info.subtitle = sub }
+            out[id] = info
         }
         return out
     }

@@ -32,9 +32,22 @@ struct ContentView: View {
                 return true
             } isTargeted: { dropTargeted = $0 && (model.device != nil || model.showingLibrary) }
             .safeAreaInset(edge: .bottom) { if model.job != nil { JobBar() } }
-            .inspector(isPresented: Binding(get: { showInspector && !model.showingLibrary && model.tab == .stories }, set: { showInspector = $0 })) {
-                StoryInspector()
-                    .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
+            .inspector(isPresented: Binding(get: { showInspector && (model.showingLibrary || model.tab == .stories) }, set: { showInspector = $0 })) {
+                Group {
+                    if model.showingLibrary { LibraryInspector() } else { StoryInspector() }
+                }
+                .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
+            }
+            .overlay {
+                if let t = model.previewLoading {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Préparation de l'écoute…").font(.headline)
+                        Text(t).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
             }
         }
         .searchable(text: $model.filter, placement: .toolbar, prompt: "Filtrer les histoires")
@@ -113,7 +126,7 @@ struct DeviceSidebar: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
-                Button { Panels.chooseSimulate(model) } label: { Label("Essayer un pack…", systemImage: "play.rectangle") }
+                Button { Panels.chooseSimulate(model) } label: { Label("Écouter un pack…", systemImage: "play.rectangle") }
                 Button { Panels.chooseFolder(model) } label: { Label("Ouvrir un dossier…", systemImage: "folder") }
                 HStack(spacing: 4) {
                     if model.catalogRefreshing { ProgressView().controlSize(.mini) }
@@ -155,7 +168,7 @@ struct EmptyDeviceView: View {
         } description: {
             Text("Elle apparaîtra ici automatiquement. Tu peux aussi essayer un pack sur le Mac avant de l'installer.")
         } actions: {
-            Button("Essayer un pack…") { Panels.chooseSimulate(model) }
+            Button("Écouter un pack…") { Panels.chooseSimulate(model) }
             Button("Ouvrir un dossier…") { Panels.chooseFolder(model) }
         }
     }

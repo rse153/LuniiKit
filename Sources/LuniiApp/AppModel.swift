@@ -48,6 +48,11 @@ final class AppModel {
     private(set) var library = PackLibrary(folder: Prefs.library)
     private(set) var libraryItems: [LibraryPack] = []
     var showingLibrary = false
+    var librarySelection = Set<String>()
+    var libraryFilter = LibraryFilter()
+    private(set) var favorites: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "favorites") ?? []).compactMap(UUID.init(uuidString:)))
+    /// Title of the pack being opened for a preview (7z packs take a few seconds).
+    var previewLoading: String?
     static let libraryTag = URL(string: "lunii-app://library")!
     var tab: DeviceTab = .stories
     private(set) var collections: [StoryCollection] = []
@@ -428,13 +433,23 @@ final class AppModel {
         }
     }
 
-    func simulate(pack url: URL) {
+    func simulate(pack url: URL, title knownTitle: String? = nil) {
+        guard previewLoading == nil else { return }
+        previewLoading = knownTitle ?? StoryPack.title(fromFileName: url)
         Task {
+            defer { previewLoading = nil }
             do {
                 let pack = try await Task.detached { try PackReader.open(url) }.value
                 guard pack.isPreviewable else { throw StorytellerError.incompatible("Ce pack est chiffré pour un appareil précis : pas d'aperçu possible.") }
                 let graph = try pack.graph()
-                simulator = SimulatorSource(title: pack.title ?? title(of: pack.uuid), graph: graph) { try pack.plainData($0) }
+                simulator = SimulatorSource(title: pack.title ?? title(of: pack.uuid), graph: graph) { path in
+                    let data = try pack.plainData(path)
+                    // Sounds not yet in MP3 (OGG, FLAC… in STUdio packs) are converted like at install time.
+                    if path.hasPrefix("sf/"), !AudioConverter.looksLikeMP3(data), AudioConverter.canTranscode {
+                        return try AudioConverter.transcode(data: data, normalize: false)
+                    }
+                    return data
+                }
             } catch {
                 self.error("\(url.lastPathComponent) : \(error.localizedDescription)")
             }
@@ -478,6 +493,36 @@ final class AppModel {
             rescanLibrary()
         }
     }
+
+    func libraryTitle(_ item: LibraryPack) -> String {
+        item.identity.flatMap { $0.title ?? catalog.info(for: $0.uuid)?.title } ?? StoryPack.title(fromFileName: library.url(of: item))
+    }
+
+    func toggleFavorite(_ id: UUID) {
+        if favorites.contains(id) { favorites.remove(id) } else { favorites.insert(id) }
+        UserDefaults.standard.set(favorites.map(\.uuidString).sorted(), forKey: "favorites")
+    }
+
+    /// Library packs with what the filters need, filtered and sorted.
+    var libraryEntries: [LibraryEntry] {
+        let present = Set(stories.map(\.uuid))
+        let all = libraryItems.map { item -> LibraryEntry in
+            let info = item.identity.flatMap { catalog.info(for: $0.uuid) }
+            return LibraryEntry(item: item, title: libraryTitle(item), info: info, age: LibraryEntry.age(of: item, info: info),
+                                onDevice: item.identity.map { present.contains($0.uuid) } ?? false,
+                                favorite: item.identity.map { favorites.contains($0.uuid) } ?? false)
+        }
+        return LibraryEntry.sorted(all.filter { $0.matches(libraryFilter, text: filter) },
+                                   by: libraryFilter.sort, ascending: libraryFilter.ascending)
+    }
+
+    /// Ages present in the library, for the filter chips.
+    var libraryAges: [Int] {
+        Array(Set(libraryItems.compactMap { item in LibraryEntry.age(of: item, info: item.identity.flatMap { catalog.info(for: $0.uuid) }) })).sorted()
+    }
+
+    /// Plays a library pack in the simulator.
+    func listen(_ item: LibraryPack) { simulate(pack: library.url(of: item), title: libraryTitle(item)) }
 
     var libraryUUIDs: Set<UUID> { Set(libraryItems.compactMap { $0.identity?.uuid }) }
 

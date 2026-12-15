@@ -13,41 +13,56 @@ private func bytes(_ n: Int64) -> String {
 
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
-    @State private var selection = Set<String>()
-    @State private var showInstalled = true
 
     var body: some View {
-        let onDevice = Set(model.stories.map(\.uuid))
-        let items = model.libraryItems.filter { showInstalled || !($0.identity.map { onDevice.contains($0.uuid) } ?? false) }
+        @Bindable var model = model
+        let entries = model.libraryEntries
         VStack(spacing: 0) {
             HStack {
                 Text(model.library.folder.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                if model.device != nil { Toggle("Afficher celles déjà installées", isOn: $showInstalled).toggleStyle(.checkbox) }
                 Button { NSWorkspace.shared.open(model.library.folder) } label: { Image(systemName: "folder") }.help("Ouvrir dans le Finder")
                 Button { model.rescanLibrary() } label: { Image(systemName: "arrow.clockwise") }.help("Relire le dossier")
             }
-            .padding(10)
+            .padding(.horizontal, 10).padding(.top, 10)
+            LibraryFilterBar(filter: $model.libraryFilter, ages: model.libraryAges, hasDevice: model.device != nil)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+            Divider()
             if model.libraryItems.isEmpty {
                 ContentUnavailableView {
                     Label("Bibliothèque vide", systemImage: "books.vertical")
                 } description: {
                     Text("Glisse des packs ici pour les ranger sur ton Mac. Tu pourras les remettre sur la Lunii quand tu veux.")
                 }
+            } else if entries.isEmpty {
+                ContentUnavailableView {
+                    Label("Aucun pack ne correspond", systemImage: "line.3.horizontal.decrease.circle")
+                } actions: {
+                    Button("Effacer les filtres") { model.libraryFilter.reset(); model.filter = "" }
+                }
             } else {
-                List(items, selection: $selection) { item in
-                    LibraryRow(item: item, installed: item.identity.map { onDevice.contains($0.uuid) } ?? false).tag(item.id)
+                List(entries, selection: $model.librarySelection) { entry in
+                    LibraryRow(entry: entry).tag(entry.id)
                 }
                 .contextMenu(forSelectionType: String.self) { ids in
+                    if ids.count == 1, let item = model.libraryItems.first(where: { ids.contains($0.id) }) {
+                        Button("Écouter") { model.listen(item) }
+                        if let id = item.identity?.uuid {
+                            Button(model.favorites.contains(id) ? "Retirer des favoris" : "Ajouter aux favoris") { model.toggleFavorite(id) }
+                        }
+                    }
                     Button("Installer sur l'appareil") { install(ids) }.disabled(model.device == nil)
                     if ids.count == 1, let item = model.libraryItems.first(where: { ids.contains($0.id) }) {
-                        Button("Essayer") { model.simulate(pack: model.library.url(of: item)) }
                         Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.library.url(of: item)]) }
                     }
-                } primaryAction: { ids in install(ids) }
+                } primaryAction: { ids in
+                    // Double-click: listen (installing stays an explicit action).
+                    if ids.count == 1, let item = model.libraryItems.first(where: { ids.contains($0.id) }) { model.listen(item) }
+                }
             }
             HStack {
-                Text("\(model.libraryItems.count) packs · \(bytes(model.libraryItems.reduce(0) { $0 + $1.size }))").font(.caption).foregroundStyle(.secondary)
+                let shown = entries.count == model.libraryItems.count ? "\(entries.count) packs" : "\(entries.count) sur \(model.libraryItems.count) packs"
+                Text("\(shown) · \(bytes(entries.reduce(0) { $0 + $1.item.size }))").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Ajouter des packs…") {
                     let p = NSOpenPanel()
@@ -55,9 +70,9 @@ struct LibraryView: View {
                     p.canChooseDirectories = true
                     if p.runModal() == .OK { model.addToLibrary(p.urls) }
                 }
-                Button("Installer la sélection") { install(selection) }
+                Button("Installer la sélection") { install(model.librarySelection) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(selection.isEmpty || model.device == nil || model.isBusy)
+                    .disabled(model.librarySelection.isEmpty || model.device == nil || model.isBusy)
             }
             .padding(10)
             .background(.bar)
@@ -70,26 +85,142 @@ struct LibraryView: View {
     }
 }
 
-struct LibraryRow: View {
-    @Environment(AppModel.self) private var model
-    let item: LibraryPack
-    let installed: Bool
+/// Filter chips (age, duration, origin, presence, night mode, favourites) and the sort menu.
+struct LibraryFilterBar: View {
+    @Binding var filter: LibraryFilter
+    let ages: [Int]
+    let hasDevice: Bool
 
     var body: some View {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(ages, id: \.self) { a in
+                        Chip(title: "\(a)+", on: filter.ages.contains(a)) { toggle(&filter.ages, a) }
+                    }
+                    Divider().frame(height: 18)
+                    Menu {
+                        ForEach(LibraryFilter.Duration.allCases) { d in
+                            Toggle(d.rawValue, isOn: Binding(get: { filter.durations.contains(d) }, set: { _ in toggle(&filter.durations, d) }))
+                        }
+                    } label: { ChipLabel(title: filter.durations.isEmpty ? "Durée" : filter.durations.map(\.rawValue).sorted().joined(separator: ", "),
+                                         symbol: "clock", on: !filter.durations.isEmpty) }
+                        .menuStyle(.button).buttonStyle(.plain).fixedSize()
+                    Menu {
+                        Picker("Origine", selection: $filter.origin) {
+                            Text("Toutes").tag(LibraryFilter.Origin?.none)
+                            ForEach(LibraryFilter.Origin.allCases) { Text($0.rawValue).tag(Optional($0)) }
+                        }.pickerStyle(.inline)
+                    } label: { ChipLabel(title: filter.origin?.rawValue ?? "Origine", symbol: "seal", on: filter.origin != nil) }
+                        .menuStyle(.button).buttonStyle(.plain).fixedSize()
+                    if hasDevice {
+                        Menu {
+                            Picker("Lunii", selection: $filter.presence) {
+                                Text("Toutes").tag(LibraryFilter.Presence?.none)
+                                ForEach(LibraryFilter.Presence.allCases) { Text($0.rawValue).tag(Optional($0)) }
+                            }.pickerStyle(.inline)
+                        } label: { ChipLabel(title: filter.presence?.rawValue ?? "Sur la Lunii", symbol: "externaldrive", on: filter.presence != nil) }
+                            .menuStyle(.button).buttonStyle(.plain).fixedSize()
+                    }
+                    Chip(title: "Mode nuit", symbol: "moon.zzz", on: filter.nightModeOnly) { filter.nightModeOnly.toggle() }
+                    Chip(title: "Favoris", symbol: "star", on: filter.favoritesOnly) { filter.favoritesOnly.toggle() }
+                    if filter.isActive {
+                        Button("Effacer") { filter.reset() }.buttonStyle(.link).font(.callout)
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            Menu {
+                Picker("Trier par", selection: $filter.sort) {
+                    ForEach(LibraryFilter.Sort.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.inline)
+                Divider()
+                Picker("Ordre", selection: $filter.ascending) {
+                    Text("Croissant").tag(true)
+                    Text("Décroissant").tag(false)
+                }.pickerStyle(.inline)
+            } label: {
+                Label("Trier : \(filter.sort.rawValue)", systemImage: filter.ascending ? "arrow.up" : "arrow.down")
+            }
+            .fixedSize()
+        }
+    }
+
+    private func toggle<T: Hashable>(_ set: inout Set<T>, _ v: T) {
+        if set.contains(v) { set.remove(v) } else { set.insert(v) }
+    }
+}
+
+struct Chip: View {
+    let title: String
+    var symbol: String?
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { ChipLabel(title: title, symbol: symbol, on: on) }.buttonStyle(.plain)
+    }
+}
+
+struct ChipLabel: View {
+    let title: String
+    var symbol: String?
+    let on: Bool
+    var body: some View {
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: on ? symbol + ".fill" : symbol).imageScale(.small) }
+            Text(title).lineLimit(1)
+        }
+        .font(.callout)
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .background(on ? Color.accentColor.opacity(0.85) : Color.secondary.opacity(0.15), in: Capsule())
+        .foregroundStyle(on ? Color.white : Color.primary)
+        .contentShape(Capsule())
+    }
+}
+
+struct LibraryRow: View {
+    @Environment(AppModel.self) private var model
+    let entry: LibraryEntry
+
+    var body: some View {
+        let item = entry.item
         HStack(spacing: 12) {
-            Thumbnail(image: item.identity.flatMap { model.thumbnails[$0.uuid] })
+            Thumbnail(image: entry.uuid.flatMap { model.thumbnails[$0] })
                 .frame(width: 48, height: 36)
                 .onAppear { model.loadLibraryThumbnail(item) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.identity.flatMap { $0.title ?? model.catalog.info(for: $0.uuid)?.title } ?? (item.path as NSString).lastPathComponent)
-                    .lineLimit(1)
-                Text(item.error ?? "\(item.identity?.format ?? "") · \(item.path)")
-                    .font(.caption).foregroundStyle(item.error == nil ? Color.secondary : .orange).lineLimit(1)
+                Text(entry.title).lineLimit(1)
+                if let e = item.error {
+                    Text(e).font(.caption).foregroundStyle(.orange).lineLimit(1)
+                } else {
+                    Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer()
-            if installed { Label("Sur l'appareil", systemImage: "checkmark.circle.fill").labelStyle(.iconOnly).foregroundStyle(.green).help("Déjà sur l'appareil") }
-            Text(bytes(item.size)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 70, alignment: .trailing)
+            if entry.nightMode { Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo).help("Compatible mode nuit") }
+            if entry.onDevice { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Déjà sur la Lunii") }
+            if let id = entry.uuid {
+                Button { model.toggleFavorite(id) } label: {
+                    Image(systemName: entry.favorite ? "star.fill" : "star").foregroundStyle(entry.favorite ? Color.yellow : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(entry.favorite ? "Retirer des favoris" : "Ajouter aux favoris")
+            }
+            Button { model.listen(item) } label: { Image(systemName: "play.circle.fill").font(.title2) }
+                .buttonStyle(.borderless)
+                .help("Écouter l'histoire comme sur la Lunii")
+                .disabled(item.identity == nil || model.previewLoading != nil)
+            Text(bytes(item.size)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
         }
+    }
+
+    private var details: String {
+        var parts: [String] = []
+        if let a = entry.age { parts.append("\(a)+") }
+        if let d = entry.duration { parts.append(d.storyDuration) }
+        parts.append(entry.official ? "Officielle" : "Communauté")
+        if let t = entry.info?.tellers.first { parts.append("raconté par \(t)") }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -420,5 +551,62 @@ struct FirmwareSheet: View {
         }
         .padding(24)
         .frame(width: 460)
+    }
+}
+
+// MARK: Library inspector
+
+struct LibraryInspector: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let selected = model.libraryItems.filter { model.librarySelection.contains($0.id) }
+        if selected.count == 1, let item = selected.first, let id = item.identity {
+            let info = model.catalog.info(for: id.uuid)
+            let onDevice = model.stories.contains { $0.uuid == id.uuid }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Thumbnail(image: model.thumbnails[id.uuid])
+                        .aspectRatio(1, contentMode: .fit)
+                        .onAppear { model.loadLibraryThumbnail(item) }
+                    Text(model.libraryTitle(item)).font(.title3.bold())
+                    if let a = info?.author, !a.isEmpty { Text(a).foregroundStyle(.secondary) }
+                    HStack {
+                        Button { model.listen(item) } label: { Label("Écouter", systemImage: "play.fill") }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(model.previewLoading != nil)
+                        Button { model.install([model.library.url(of: item)]) } label: { Label("Installer", systemImage: "square.and.arrow.down") }
+                            .disabled(model.device == nil || onDevice || model.isBusy)
+                    }
+                    if onDevice { Label("Déjà sur l'appareil", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout) }
+                    Button { model.toggleFavorite(id.uuid) } label: {
+                        Label(model.favorites.contains(id.uuid) ? "Favori" : "Ajouter aux favoris",
+                              systemImage: model.favorites.contains(id.uuid) ? "star.fill" : "star")
+                    }
+                    if let sub = info?.subtitle { Text(sub).font(.callout.italic()).foregroundStyle(.secondary) }
+                    if let d = info?.description, !d.isEmpty { Text(d).font(.callout).textSelection(.enabled) }
+                    Divider()
+                    LabeledContent("Source", value: info?.official == true ? "Catalogue officiel" : "Non officielle")
+                    if let age = LibraryEntry.age(of: item, info: info) { LabeledContent("Âge", value: "\(age) ans et +") }
+                    if let d = info?.duration { LabeledContent("Durée", value: d.storyDuration) }
+                    if let t = info?.tellers, !t.isEmpty { LabeledContent("Conteur", value: t.joined(separator: ", ")) }
+                    if let a = info?.authors, !a.isEmpty { LabeledContent("Auteur", value: a.joined(separator: ", ")) }
+                    LabeledContent("Mode nuit", value: (id.nightMode ?? info?.nightMode ?? false) ? "Oui" : "Non")
+                    if let k = info?.keywords, !k.isEmpty {
+                        Text(k.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    LabeledContent("Format", value: id.format)
+                    LabeledContent("Taille", value: bytes(item.size))
+                    Text(item.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.library.url(of: item)]) }
+                }
+                .padding()
+            }
+        } else if selected.count > 1 {
+            ContentUnavailableView("\(selected.count) packs sélectionnés", systemImage: "square.stack")
+        } else {
+            ContentUnavailableView("Aucune sélection", systemImage: "books.vertical",
+                                   description: Text("Choisis un pack pour voir ses détails, ou double-clique pour l'écouter."))
+        }
     }
 }

@@ -23,7 +23,7 @@ struct LuniiApp: App {
                     .disabled(model.device == nil || model.isBusy)
                 Button("Ouvrir un dossier Lunii/Flam…") { Panels.chooseFolder(model) }
                     .keyboardShortcut("o")
-                Button("Essayer un pack…") { Panels.chooseSimulate(model) }
+                Button("Écouter un pack…") { Panels.chooseSimulate(model) }
                     .keyboardShortcut("t")
             }
             CommandMenu("Histoires") {
@@ -96,7 +96,7 @@ enum Panels {
     static func chooseSimulate(_ model: AppModel) {
         let p = NSOpenPanel()
         p.canChooseDirectories = true
-        p.prompt = "Essayer"
+        p.prompt = "Écouter"
         if p.runModal() == .OK, let u = p.url { model.simulate(pack: u) }
     }
 

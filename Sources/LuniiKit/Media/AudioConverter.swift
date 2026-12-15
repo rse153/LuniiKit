@@ -72,9 +72,19 @@ public enum AudioConverter {
         return nil
     }
 
+    /// Whether the data really is MPEG audio: an MPEG frame right at the start (after ID3 tags).
+    /// `inspectMP3` alone scans for a frame marker anywhere, which other formats (OGG…) can contain by chance.
+    public static func looksLikeMP3(_ data: Data) -> Bool {
+        var i = 0
+        while case let n = id3v2Size(data, at: i), n > 0 { i += n }
+        guard i + 1 < data.count else { return false }
+        let b0 = data[data.startIndex + i], b1 = data[data.startIndex + i + 1]
+        return b0 == 0xFF && b1 & 0xE0 == 0xE0
+    }
+
     /// Whether an audio asset must go through ffmpeg before landing on a Lunii.
     public static func needsTranscoding(fileName: String, data: Data) -> Bool {
-        guard fileName.lowercased().hasSuffix(".mp3"), let info = inspectMP3(data) else { return true }
+        guard fileName.lowercased().hasSuffix(".mp3"), looksLikeMP3(data), let info = inspectMP3(data) else { return true }
         return info.sampleRate < 44100 || !info.mono
     }
 

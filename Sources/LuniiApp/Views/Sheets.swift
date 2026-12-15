@@ -15,7 +15,7 @@ struct StoryInspector: View {
                     Text(model.title(of: story.uuid)).font(.title3.bold())
                     if let a = info?.author { Text(a).foregroundStyle(.secondary) }
                     HStack {
-                        Button { model.simulate(story) } label: { Label("Essayer", systemImage: "play.fill") }
+                        Button { model.simulate(story) } label: { Label("Écouter", systemImage: "play.fill") }
                             .buttonStyle(.borderedProminent)
                         Button { model.revealInFinder(story) } label: { Image(systemName: "folder") }.help("Afficher dans le Finder")
                     }

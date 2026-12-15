@@ -98,7 +98,7 @@ struct StoryMenu: View {
     var body: some View {
         let list = model.stories.filter { ids.contains($0.uuid) }
         if list.count == 1, let s = list.first {
-            Button("Essayer l'histoire") { model.simulate(s) }
+            Button("Écouter l'histoire") { model.simulate(s) }
             Button("Afficher dans le Finder") { model.revealInFinder(s) }
             Divider()
         }
