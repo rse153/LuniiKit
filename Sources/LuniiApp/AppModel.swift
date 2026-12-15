@@ -53,7 +53,6 @@ final class AppModel {
     private(set) var collections: [StoryCollection] = []
     private(set) var backups: [CardBackup] = []
     var showFirmware = false
-    var ffmpegProgress: Double?
 
     private(set) var devices: [Storyteller] = []
     var selectedRoot: URL? { didSet { if oldValue != selectedRoot { deviceChanged() } } }
@@ -259,7 +258,7 @@ final class AppModel {
         let catalog = catalog, library = library
         let options = Prefs.installOptions, copy = UserDefaults.standard.bool(forKey: Prefs.copyToLibrary)
         if options.normalizeVolume, !AudioConverter.canTranscode {
-            alert = "L'harmonisation du volume a besoin de ffmpeg : installe-le dans les Réglages."
+            alert = "L'harmonisation du volume a besoin de ffmpeg : il est introuvable."
             return
         }
         run(files.count == 1 ? "Installation" : "Installation de \(files.count) packs") { [weak self] dev, progress in
@@ -523,20 +522,6 @@ final class AppModel {
     }
 
     // MARK: Tools
-
-    func installFFmpeg() {
-        guard ffmpegProgress == nil else { return }
-        ffmpegProgress = 0
-        Task {
-            do {
-                _ = try await FFmpegInstaller.install { p in Task { @MainActor in self.ffmpegProgress = p } }
-                success("ffmpeg installé.")
-            } catch {
-                self.error("Installation de ffmpeg impossible : \(error.localizedDescription)")
-            }
-            ffmpegProgress = nil
-        }
-    }
 
     func downloadFirmware(email: String, password: String, to folder: URL) async -> String? {
         guard let dev = device else { return "Aucun appareil." }

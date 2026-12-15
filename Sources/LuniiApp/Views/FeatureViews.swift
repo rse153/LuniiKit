@@ -332,7 +332,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.autoBackup) private var autoBackup = true
     @AppStorage(Prefs.backupsToKeep) private var keep = 5
     @AppStorage(Prefs.normalizeVolume) private var normalize = false
-    @State private var ffmpeg = AudioConverter.ffmpegURL()
+    private let ffmpeg = AudioConverter.ffmpegURL()
 
     var body: some View {
         Form {
@@ -365,22 +365,14 @@ struct SettingsView: View {
                     .disabled(ffmpeg == nil)
                 Text("Évite qu'une histoire soit bien plus forte qu'une autre. Les sons sont réencodés : l'installation est plus longue.")
                     .font(.caption).foregroundStyle(.secondary)
-                LabeledContent("ffmpeg") {
-                    if let f = ffmpeg {
-                        Label(f.path, systemImage: "checkmark.circle.fill").foregroundStyle(.green).lineLimit(1).truncationMode(.middle)
-                    } else if let p = model.ffmpegProgress {
-                        ProgressView(value: p).frame(width: 160)
-                    } else {
-                        Button("Installer ffmpeg") { model.installFFmpeg() }
-                    }
+                if ffmpeg == nil {
+                    Label("ffmpeg introuvable : les sons qui ne sont pas en MP3 ne pourront pas être convertis.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
                 }
-                Text("Nécessaire pour les sons qui ne sont pas en MP3 et pour l'harmonisation. Téléchargé depuis ffmpeg.martin-riedl.de (empreinte vérifiée).")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .frame(width: 560)
-        .onChange(of: model.ffmpegProgress) { ffmpeg = AudioConverter.ffmpegURL() }
     }
 }
 

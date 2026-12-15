@@ -10,7 +10,7 @@ struct Lunii: AsyncParsableCommand {
         subcommands: [Devices.self, Info.self, List.self, Inspect.self, Install.self, Remove.self, Hide.self, Show.self,
                       NightMode.self, Move.self, Config.self, Export.self, Verify.self, Lost.self, Catalog.self,
                       Keys.self, Clean.self, Eject.self, Backup.self, Collection.self, Library.self, Report.self,
-                      FFmpeg.self, FirmwareCommand.self]
+                      FirmwareCommand.self]
     )
 }
 
@@ -112,7 +112,7 @@ struct Inspect: ParsableCommand {
         print("Fichiers    : \(p.files.count), \(size(p.estimatedSize))")
         print("Mode nuit   : \(p.nightMode ? "oui" : "non")")
         if p.needsTranscoding {
-            print("Audio       : conversion nécessaire \(AudioConverter.canTranscode ? "(ffmpeg trouvé)" : "⚠️ ffmpeg absent : brew install ffmpeg")")
+            print("Audio       : conversion nécessaire \(AudioConverter.canTranscode ? "(ffmpeg trouvé)" : "⚠️ ffmpeg introuvable")")
         }
         if p.format.isDeviceBound { print("⚠️  Sauvegarde liée à un appareil précis.") }
     }
@@ -499,15 +499,6 @@ struct Report: ParsableCommand {
             print("\nNi dans la bibliothèque ni sauvegardées :")
             for e in r.unprotected { print("  \(e.title)") }
         }
-    }
-}
-
-struct FFmpeg: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "ffmpeg", abstract: "Installe ffmpeg (conversion audio) pour Lunii.")
-    func run() async throws {
-        if let u = AudioConverter.ffmpegURL() { print("ffmpeg déjà disponible : \(u.path)"); return }
-        let u = try await FFmpegInstaller.install { p in FileHandle.standardError.write(Data("\r\(Int(p * 100)) %".utf8)) }
-        print("\n✅ \(u.path)")
     }
 }
 

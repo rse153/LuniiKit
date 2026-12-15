@@ -28,7 +28,7 @@ Pour le développement : `xcrun swift run LuniiApp` (ou `--open <dossier>` pour 
 
 Conteneurs : **zip, 7z** (LZMA, LZMA2, PPMd, BCJ2), **.pk, rar, tar.gz/xz** ou simple dossier, ouverts via le `tar`
 (libarchive) intégré à macOS : aucune dépendance. Les images sont converties en BMP 4 bits 320×240, les sons
-non conformes (pas MP3 44,1 kHz mono) passent par **ffmpeg** (`brew install ffmpeg`), les tags ID3 sont retirés.
+non conformes (pas MP3 44,1 kHz mono) passent par **ffmpeg**, inclus dans l'app, les tags ID3 sont retirés.
 
 Ajouter un format = écrire un lecteur dans `Sources/LuniiKit/Pack/PackReader.swift` qui produit un `StoryPack`
 (liste de fichiers normalisés + transformation) : l'écriture sur l'appareil est commune à tous les formats.
@@ -93,7 +93,7 @@ retirer les tags ID3 des sons ; ici ils sont retirés comme pour les zip.
 - **Bibliothèque** (`~/Documents/Lunii` par défaut, ou celle de STUdio) : packs rangés sur le Mac, état installé/non installé, réinstallation en un clic ; les packs installés y sont copiés automatiquement. `lunii library scan|add`
 - **Stockage** : graphique d'occupation, plus grosses histoires, doublons, histoires ni sauvegardées ni dans la bibliothèque. `lunii report`
 - **Volume harmonisé** à l'installation (ffmpeg loudnorm, −16 LUFS). `lunii install --normalize`
-- **ffmpeg en un clic** (Réglages ou `lunii ffmpeg`), téléchargé depuis ffmpeg.martin-riedl.de avec vérification SHA-256.
+- **ffmpeg inclus** : version réduite (~4 Mo, universelle) compilée par `scripts/build-ffmpeg.sh` depuis les sources officielles (empreintes figées, signature PGP vérifiée) : décodage audio, encodeur MP3 LAME, rééchantillonnage, loudnorm. Build LGPL, licences dans `Lunii.app/Contents/Resources/ffmpeg-licenses`. Le CLI utilise celui de l'app ou, à défaut, celui du système (`LUNII_FFMPEG` pour forcer un chemin).
 - **Firmware** : téléchargement du dernier firmware avec le compte Luniistore (mot de passe jamais stocké). `lunii firmware --email …`
 - Compatibilité STUdio : nœud `squareOne` en tête, son silencieux pour les nœuds sans audio, option aléatoire (`optionIndex = -1`) dans le simulateur.
 

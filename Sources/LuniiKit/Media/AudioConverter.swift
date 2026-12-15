@@ -14,7 +14,7 @@ public enum AudioConverter {
         public var errorDescription: String? {
             switch self {
             case .ffmpegMissing:
-                "Ce pack contient des sons qui ne sont pas au format MP3 attendu. Installe ffmpeg (brew install ffmpeg) pour les convertir."
+                "Ce pack contient des sons qui ne sont pas au format MP3 attendu. ffmpeg est introuvable (il est normalement inclus dans Lunii.app)."
             case .ffmpegFailed(let msg): "La conversion audio a échoué : \(msg)"
             }
         }
@@ -70,12 +70,25 @@ public enum AudioConverter {
         return Data(out)
     }
 
+    /// The ffmpeg shipped inside Lunii.app comes first (minimal build, see scripts/build-ffmpeg.sh);
+    /// then $LUNII_FFMPEG, then a system one (Homebrew…) for development builds.
     public static func ffmpegURL() -> URL? {
+        let env = ProcessInfo.processInfo.environment
+        var candidates: [URL] = []
+        if let exe = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent() {
+            candidates.append(exe.appendingPathComponent("ffmpeg"))                       // Lunii.app/Contents/MacOS
+            candidates.append(exe.appendingPathComponent("Lunii.app/Contents/MacOS/ffmpeg")) // CLI next to the app
+        }
+        if let custom = env["LUNII_FFMPEG"] { candidates.insert(URL(fileURLWithPath: custom), at: 0) }
+        candidates.append(URL(fileURLWithPath: "/Applications/Lunii.app/Contents/MacOS/ffmpeg"))
         var dirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
-        dirs.insert(AppPaths.standard.root.path, at: 0)
-        if let path = ProcessInfo.processInfo.environment["PATH"] { dirs += path.split(separator: ":").map(String.init) }
-        return dirs.lazy.map { URL(fileURLWithPath: $0).appendingPathComponent("ffmpeg") }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        if let path = env["PATH"] { dirs += path.split(separator: ":").map(String.init) }
+        candidates += dirs.map { URL(fileURLWithPath: $0).appendingPathComponent("ffmpeg") }
+        return candidates.first {
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: $0.path, isDirectory: &isDir) && !isDir.boolValue
+                && FileManager.default.isExecutableFile(atPath: $0.path)
+        }
     }
 
     public static var canTranscode: Bool { ffmpegURL() != nil }

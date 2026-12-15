@@ -6,6 +6,7 @@ VERSION=${VERSION:-0.1.0}
 OUT=build
 APP=$OUT/Lunii.app
 
+./scripts/build-ffmpeg.sh
 xcrun swift build -c release --arch arm64 --arch x86_64 --product LuniiApp
 xcrun swift build -c release --arch arm64 --arch x86_64 --product lunii
 BIN=$(xcrun swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
@@ -15,6 +16,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/LuniiApp" "$APP/Contents/MacOS/Lunii"
 cp "$BIN/lunii" "$OUT/lunii"
 [[ -f Resources/AppIcon.icns ]] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp "$OUT/ffmpeg/ffmpeg" "$APP/Contents/MacOS/ffmpeg"
+cp -R "$OUT/ffmpeg/LICENSES" "$APP/Contents/Resources/ffmpeg-licenses"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -38,6 +41,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 # Ad-hoc signature (set SIGN_ID to a Developer ID to distribute).
-codesign --force --deep --options runtime --sign "${SIGN_ID:--}" "$APP"
+codesign --force --options runtime --sign "${SIGN_ID:--}" "$APP/Contents/MacOS/ffmpeg"
+codesign --force --options runtime --sign "${SIGN_ID:--}" "$APP"
 codesign --force --sign "${SIGN_ID:--}" "$OUT/lunii"
 echo "✅ $APP et $OUT/lunii"
