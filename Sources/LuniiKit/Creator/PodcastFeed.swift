@@ -1,0 +1,147 @@
+import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+
+/// A podcast's RSS feed: its title, picture and audio episodes, newest first.
+public struct PodcastFeed: Sendable {
+    public struct Item: Identifiable, Hashable, Sendable {
+        public var title: String
+        public var audioURL: URL
+        public var guid: String
+        public var date: Date?
+        public var duration: TimeInterval?
+        public var id: String { guid }
+    }
+
+    public var title: String
+    public var description: String
+    public var imageURL: URL?
+    public var items: [Item]
+
+    public enum Failure: Error, LocalizedError {
+        case notAFeed
+        public var errorDescription: String? { "Ce lien n'est pas un flux de podcast (RSS) avec des épisodes audio." }
+    }
+
+    /// Loads a feed. A web page (radiofrance.fr, a podcast's site…) is searched for its feed link.
+    /// Returns the feed and the URL it was really read from.
+    public static func load(_ url: URL, session: URLSession = .shared) async throws -> (PodcastFeed, URL) {
+        let data = try await fetch(url, session: session)
+        if let feed = try? parse(data) { return (feed, url) }
+        guard let found = discover(in: String(decoding: data, as: UTF8.self), base: url), found != url else { throw Failure.notAFeed }
+        return (try parse(try await fetch(found, session: session)), found)
+    }
+
+    static func fetch(_ url: URL, session: URLSession) async throws -> Data {
+        // The system's default User-Agent: some hosts (Radio France) stall requests with a made-up one.
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        return try await session.data(for: req).0
+    }
+
+    /// Feed link in an HTML page: `<link type="application/rss+xml">`, else a Radio France podcast feed.
+    static func discover(in html: String, base: URL) -> URL? {
+        let patterns = [#"<link[^>]+application/(rss|atom)\+xml[^>]*>"#]
+        for p in patterns {
+            if let r = html.range(of: p, options: [.regularExpression, .caseInsensitive]),
+               let h = html[r].range(of: #"href="[^"]+""#, options: .regularExpression) {
+                let href = html[r][h].dropFirst(6).dropLast()
+                if let u = URL(string: String(href).replacingOccurrences(of: "&amp;", with: "&"), relativeTo: base) { return u.absoluteURL }
+            }
+        }
+        // Radio France pages: the current feed is podcast_<uuid>.xml (older rss_NNN.xml links redirect to it).
+        for p in [#"https://radiofrance-podcast\.net/podcast09/podcast_[0-9a-f-]+\.xml"#, #"https?://radiofrance-podcast\.net/podcast09/rss_\d+\.xml"#] {
+            if let r = html.range(of: p, options: .regularExpression) { return URL(string: String(html[r])) }
+        }
+        return nil
+    }
+
+    public static func parse(_ data: Data) throws -> PodcastFeed {
+        let d = FeedDelegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = d
+        parser.shouldProcessNamespaces = false
+        guard parser.parse() || !d.items.isEmpty, !d.items.isEmpty else { throw Failure.notAFeed }
+        let items = d.items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        return PodcastFeed(title: d.channelTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+                           description: d.channelDescription.trimmingCharacters(in: .whitespacesAndNewlines),
+                           imageURL: d.channelImage, items: items)
+    }
+
+    /// "01:02:03", "62:03" or seconds.
+    static func duration(_ s: String) -> TimeInterval? {
+        let parts = s.trimmingCharacters(in: .whitespaces).split(separator: ":").map { Double($0) }
+        guard !parts.isEmpty, !parts.contains(nil) else { return nil }
+        return parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 }
+    }
+
+    static let dateFormats: [DateFormatter] = ["EEE, dd MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss Z", "EEE, dd MMM yyyy HH:mm:ss zzz", "dd MMM yyyy HH:mm:ss Z"].map {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = $0
+        return f
+    }
+}
+
+private final class FeedDelegate: NSObject, XMLParserDelegate {
+    var channelTitle = "", channelDescription = ""
+    var channelImage: URL?
+    var items: [PodcastFeed.Item] = []
+
+    private var inItem = false, inImage = false
+    private var text = ""
+    private var title = "", guid = "", pubDate = "", duration = ""
+    private var audio: URL?
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
+        text = ""
+        switch name {
+        case "item", "entry":
+            inItem = true
+            title = ""; guid = ""; pubDate = ""; duration = ""; audio = nil
+        case "image" where !inItem: inImage = true
+        case "itunes:image" where !inItem:
+            if channelImage == nil || attributes["href"] != nil, let h = attributes["href"] { channelImage = URL(string: h) }
+        case "enclosure" where inItem:
+            if let u = attributes["url"].flatMap(URL.init(string:)),
+               (attributes["type"] ?? "audio").hasPrefix("audio") || ["mp3", "m4a", "aac", "ogg", "opus"].contains(u.pathExtension.lowercased()) {
+                audio = u
+            }
+        default: break
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+    func parser(_ parser: XMLParser, foundCDATA data: Data) { text += String(decoding: data, as: UTF8.self) }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if inItem {
+            switch name {
+            case "title": title = t
+            case "guid": guid = t
+            case "pubDate": pubDate = t
+            case "itunes:duration": duration = t
+            case "item", "entry":
+                inItem = false
+                if let audio {
+                    let date = PodcastFeed.dateFormats.lazy.compactMap { $0.date(from: self.pubDate) }.first
+                    items.append(.init(title: title.isEmpty ? audio.deletingPathExtension().lastPathComponent : title,
+                                       audioURL: audio, guid: guid.isEmpty ? audio.absoluteString : guid,
+                                       date: date, duration: PodcastFeed.duration(duration)))
+                }
+            default: break
+            }
+        } else {
+            switch name {
+            case "title" where !inImage && channelTitle.isEmpty: channelTitle = t
+            case "description" where channelDescription.isEmpty, "itunes:summary" where channelDescription.isEmpty: channelDescription = t
+            case "url" where inImage && channelImage == nil: channelImage = URL(string: t)
+            case "image": inImage = false
+            default: break
+            }
+        }
+        text = ""
+    }
+}

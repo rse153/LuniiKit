@@ -62,7 +62,7 @@ public final class StoryCatalog: @unchecked Sendable {
         }
     }
 
-    static func normalizedTitle(_ s: String) -> String {
+    public static func normalizedTitle(_ s: String) -> String {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "fr_FR"))
             .replacingOccurrences(of: "’", with: "'")
             .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
@@ -156,7 +156,7 @@ public final class StoryCatalog: @unchecked Sendable {
         return out
     }
 
-    static func stripHTML(_ s: String) -> String {
+    public static func stripHTML(_ s: String) -> String {
         guard s.contains("<") else { return s }
         let noTags = s.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
         return noTags.replacingOccurrences(of: "&nbsp;", with: " ").replacingOccurrences(of: "&amp;", with: "&")

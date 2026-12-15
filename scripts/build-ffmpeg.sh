@@ -13,8 +13,11 @@ FFMPEG_VERSION=7.1.1
 FFMPEG_SHA256=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
 LAME_VERSION=3.100
 LAME_SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+# Bump when the configure options below change, so existing builds are redone.
+CONFIG_REV=3
 
-if [[ -x $OUT/ffmpeg && "$($OUT/ffmpeg -hide_banner -version | head -1)" == *"$FFMPEG_VERSION"* && "${FORCE:-0}" != 1 ]]; then
+if [[ -x $OUT/ffmpeg && "$($OUT/ffmpeg -hide_banner -version | head -1)" == *"$FFMPEG_VERSION"* \
+      && "$(cat $OUT/.config-rev 2>/dev/null)" == "$CONFIG_REV" && "${FORCE:-0}" != 1 ]]; then
   echo "✅ ffmpeg déjà compilé : $OUT/ffmpeg"; exit 0
 fi
 
@@ -49,13 +52,13 @@ for ARCH in arm64 x86_64; do
       --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug \
       --disable-ffplay --disable-ffprobe --disable-x86asm --disable-avdevice --disable-swscale --disable-postproc \
       --enable-static --disable-shared --enable-small \
-      --enable-libmp3lame --enable-encoder=libmp3lame \
+      --enable-libmp3lame --enable-encoder=libmp3lame,pcm_s16le \
       --enable-decoder=mp3,mp3float,mp2,mp2float,mp1,aac,aac_latm,ac3,eac3,alac,flac,vorbis,opus,wmav1,wmav2 \
       --enable-decoder='pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_u8,pcm_alaw,pcm_mulaw,adpcm_ima_wav,adpcm_ms' \
-      --enable-demuxer=mp3,wav,aiff,flac,ogg,mov,aac,matroska,asf,w64 \
+      --enable-demuxer=mp3,wav,aiff,flac,ogg,mov,aac,matroska,asf,w64,caf \
       --enable-parser=mpegaudio,aac,aac_latm,flac,vorbis,opus \
-      --enable-muxer=mp3 --enable-protocol=file,pipe \
-      --enable-filter=abuffer,abuffersink,aformat,anull,aresample,loudnorm,volume >/dev/null
+      --enable-muxer=mp3,null --enable-protocol=file,pipe \
+      --enable-filter=abuffer,abuffersink,aformat,anull,aresample,loudnorm,volume,silencedetect,atrim >/dev/null
     make -j$JOBS >/dev/null 2>&1 )
 done
 
@@ -68,4 +71,5 @@ cat > "$OUT/LICENSES/README.txt" <<TXT
 ffmpeg $FFMPEG_VERSION (https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz) et LAME $LAME_VERSION
 (https://lame.sourceforge.io), compilés sans modification, en LGPL, par scripts/build-ffmpeg.sh.
 TXT
+echo $CONFIG_REV > "$OUT/.config-rev"
 echo "✅ $OUT/ffmpeg ($(du -h "$OUT/ffmpeg" | cut -f1))"

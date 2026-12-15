@@ -25,7 +25,8 @@ struct LibraryView: View {
                 Button { model.rescanLibrary() } label: { Image(systemName: "arrow.clockwise") }.help("Relire le dossier")
             }
             .padding(.horizontal, 10).padding(.top, 10)
-            LibraryFilterBar(filter: $model.libraryFilter, ages: model.libraryAges, hasDevice: model.device != nil)
+            LibraryFilterBar(filter: $model.libraryFilter, ages: model.libraryAges, hasDevice: model.device != nil,
+                             duplicates: model.libraryDuplicateCount)
                 .padding(.horizontal, 10).padding(.vertical, 8)
             Divider()
             if model.libraryItems.isEmpty {
@@ -55,6 +56,8 @@ struct LibraryView: View {
                     if ids.count == 1, let item = model.libraryItems.first(where: { ids.contains($0.id) }) {
                         Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.library.url(of: item)]) }
                     }
+                    Divider()
+                    Button(ids.count > 1 ? "Mettre \(ids.count) packs à la corbeille" : "Mettre à la corbeille", role: .destructive) { model.trashLibraryItems(ids) }
                 } primaryAction: { ids in
                     // Double-click: listen (installing stays an explicit action).
                     if ids.count == 1, let item = model.libraryItems.first(where: { ids.contains($0.id) }) { model.listen(item) }
@@ -90,6 +93,7 @@ struct LibraryFilterBar: View {
     @Binding var filter: LibraryFilter
     let ages: [Int]
     let hasDevice: Bool
+    var duplicates = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -132,6 +136,9 @@ struct LibraryFilterBar: View {
                     }
                     Chip(title: "Mode nuit", symbol: "moon.zzz", on: filter.nightModeOnly) { filter.nightModeOnly.toggle() }
                     Chip(title: "Favoris", symbol: "star", on: filter.favoritesOnly) { filter.favoritesOnly.toggle() }
+                    if duplicates > 0 || filter.duplicatesOnly {
+                        Chip(title: "Doublons (\(duplicates))", symbol: "square.on.square", on: filter.duplicatesOnly) { filter.duplicatesOnly.toggle() }
+                    }
                     if filter.isActive {
                         Button("Effacer les filtres") { filter.reset() }.buttonStyle(.link).font(.callout)
                     }
@@ -208,6 +215,7 @@ struct LibraryRow: View {
                 }
             }
             Spacer()
+            if let d = entry.duplicate { Image(systemName: "square.on.square").foregroundStyle(.orange).help(d) }
             if entry.nightMode { Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo).help("Compatible mode nuit") }
             if entry.onDevice { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Déjà sur la Lunii") }
             if let id = entry.uuid {

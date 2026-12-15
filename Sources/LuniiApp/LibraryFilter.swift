@@ -33,11 +33,12 @@ struct LibraryFilter: Equatable {
     var presence: Presence?
     var nightModeOnly = false
     var favoritesOnly = false
+    var duplicatesOnly = false
     var sort: Sort = .title
     var ascending = true
 
     var isActive: Bool {
-        !ages.isEmpty || !durations.isEmpty || origin != nil || presence != nil || nightModeOnly || favoritesOnly
+        !ages.isEmpty || !durations.isEmpty || origin != nil || presence != nil || nightModeOnly || favoritesOnly || duplicatesOnly
     }
 
     mutating func reset() {
@@ -56,6 +57,8 @@ struct LibraryEntry: Identifiable {
     let age: Int?
     let onDevice: Bool
     let favorite: Bool
+    /// Why this pack looks like a duplicate of another library pack (nil: it doesn't).
+    var duplicate: String?
     var id: String { item.id }
     var uuid: UUID? { item.identity?.uuid }
     var duration: TimeInterval? { info?.duration }
@@ -76,6 +79,7 @@ struct LibraryEntry: Identifiable {
         if let p = f.presence, (p == .present) != onDevice { return false }
         if f.nightModeOnly && !nightMode { return false }
         if f.favoritesOnly && !favorite { return false }
+        if f.duplicatesOnly && duplicate == nil { return false }
         let q = text.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
             let haystack = title + " " + (info?.searchableText ?? "") + " " + item.path
@@ -83,6 +87,21 @@ struct LibraryEntry: Identifiable {
             for word in q.split(separator: " ") where !haystack.localizedStandardContains(word) { return false }
         }
         return true
+    }
+
+    /// Marks packs holding the same story (same id) or with the same title.
+    static func markDuplicates(_ list: inout [LibraryEntry]) {
+        let byID = Dictionary(grouping: list.indices.filter { list[$0].uuid != nil }) { list[$0].uuid! }
+        let byTitle = Dictionary(grouping: list.indices) { StoryCatalog.normalizedTitle(list[$0].title) }
+        for i in list.indices {
+            if let id = list[i].uuid, let same = byID[id], same.count > 1 {
+                let others = same.filter { $0 != i }.map { list[$0].item.path }
+                list[i].duplicate = "Même histoire que : " + others.joined(separator: ", ")
+            } else if let same = byTitle[StoryCatalog.normalizedTitle(list[i].title)], same.count > 1, !list[i].title.isEmpty {
+                let others = same.filter { $0 != i }.map { list[$0].item.path }
+                list[i].duplicate = "Même titre que : " + others.joined(separator: ", ") + " (peut-être une autre version)"
+            }
+        }
     }
 
     static func sorted(_ list: [LibraryEntry], by sort: LibraryFilter.Sort, ascending: Bool) -> [LibraryEntry] {

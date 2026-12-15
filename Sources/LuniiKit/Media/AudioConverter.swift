@@ -171,6 +171,29 @@ public struct FFmpegTranscoder: AudioTranscoder {
 
     public var isAvailable: Bool { Self.ffmpegURL() != nil }
 
+    /// Output options for Lunii's MP3 format (same settings as Lunii.QT).
+    static let mp3Arguments = ["-c:a", "libmp3lame", "-ar", "44100", "-ac", "1", "-q:a", "5",
+                               "-map_metadata", "-1", "-map_chapters", "-1", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3"]
+
+    /// Runs ffmpeg and returns what it printed on stderr.
+    static func run(_ args: [String], allowFailure: Bool = false) throws -> String {
+        guard let ffmpeg = ffmpegURL() else { throw AudioConverter.Failure.ffmpegMissing }
+        let p = Process()
+        p.executableURL = ffmpeg
+        p.arguments = args
+        let err = Pipe()
+        p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
+        try p.run()
+        let data = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let log = String(decoding: data, as: UTF8.self)
+        guard allowFailure || p.terminationStatus == 0 else {
+            throw AudioConverter.Failure.ffmpegFailed(log.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").suffix(3).joined(separator: " "))
+        }
+        return log
+    }
+
     public func transcode(_ input: URL, normalize: Bool) throws -> Data {
         guard let ffmpeg = Self.ffmpegURL() else { throw AudioConverter.Failure.ffmpegMissing }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-\(UUID().uuidString).mp3")
@@ -179,8 +202,7 @@ public struct FFmpegTranscoder: AudioTranscoder {
         p.executableURL = ffmpeg
         var args = ["-nostdin", "-loglevel", "error", "-y", "-threads", "0", "-i", input.path, "-map", "0:a"]
         if normalize { args += ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"] }
-        args += ["-c:a", "libmp3lame", "-ar", "44100", "-ac", "1", "-q:a", "5",
-                 "-map_metadata", "-1", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", out.path]
+        args += Self.mp3Arguments + [out.path]
         p.arguments = args
         let err = Pipe()
         p.standardError = err

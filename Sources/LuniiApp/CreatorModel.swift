@@ -189,13 +189,22 @@ final class MediaPreview {
     }
 }
 
-/// Microphone recordings for announcements, as WAV (read by the bundled ffmpeg).
+/// Microphone recordings (announcements and whole episodes), as WAV (read by the bundled ffmpeg).
 @MainActor @Observable
 final class VoiceRecorder {
     static let shared = VoiceRecorder()
     private var recorder: AVAudioRecorder?
     private(set) var recordingKey: String?
+    private(set) var paused = false
     private var url: URL?
+
+    var elapsed: TimeInterval { recorder?.currentTime ?? 0 }
+
+    func togglePause() {
+        guard let r = recorder else { return }
+        if paused { r.record() } else { r.pause() }
+        paused.toggle()
+    }
 
     func start(key: String) async -> String? {
         stopDiscarding()
@@ -226,11 +235,113 @@ final class VoiceRecorder {
         recorder?.stop()
         recorder = nil
         recordingKey = nil
+        paused = false
         defer { url = nil }
         return url
     }
 
     func stopDiscarding() {
         if let u = stop() { try? FileManager.default.removeItem(at: u) }
+    }
+}
+
+// MARK: Podcasts and splitting
+
+extension AppModel {
+    /// Accepts a feed URL, or an Apple Podcasts page link (resolved through the public iTunes lookup).
+    static func podcastFeedURL(_ text: String) async throws -> URL {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var url = URL(string: t.contains("://") ? t : "https://" + t), url.host != nil else {
+            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Adresse de podcast invalide."])
+        }
+        if url.host?.contains("podcasts.apple.com") == true,
+           let r = t.range(of: #"id(\d+)"#, options: .regularExpression) {
+            let id = t[r].dropFirst(2)
+            let lookup = URL(string: "https://itunes.apple.com/lookup?id=\(id)&entity=podcast")!
+            let (data, _) = try await URLSession.shared.data(from: lookup)
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            guard let feed = ((json?["results"] as? [[String: Any]])?.first?["feedUrl"] as? String).flatMap(URL.init(string:)) else {
+                throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Flux introuvable pour ce lien Apple Podcasts."])
+            }
+            url = feed
+        }
+        return url
+    }
+
+    /// Downloads podcast episodes into a project (new project when `project` is nil), newest first.
+    func importPodcast(_ feed: PodcastFeed, from feedURL: URL, items: [PodcastFeed.Item], into project: StoryProject?) {
+        guard creatorBusy == nil, !items.isEmpty || project == nil else { return }
+        var p = project ?? {
+            var p = StoryProject(title: feed.title.isEmpty ? "Podcast" : feed.title)
+            p.description = StoryCatalog.stripHTML(feed.description)
+            p.voiceIdentifier = SpeechVoice.defaultVoice?.id
+            return p
+        }()
+        p.podcastFeed = feedURL
+        creatorBusy = "Téléchargement"
+        Task {
+            defer { creatorBusy = nil }
+            if p.cover == nil, let img = feed.imageURL, let file = try? await Self.download(img) {
+                p.cover = importMedia(file, into: p)
+                try? FileManager.default.removeItem(at: file)
+            }
+            var added: [StoryProject.Episode] = []
+            for (i, item) in items.enumerated() {
+                creatorBusy = "Épisode \(i + 1) sur \(items.count) : \(item.title)"
+                do {
+                    let file = try await Self.download(item.audioURL)
+                    defer { try? FileManager.default.removeItem(at: file) }
+                    guard let name = importMedia(file, into: p) else { continue }
+                    var e = StoryProject.Episode(title: item.title, audio: name)
+                    e.source = item.guid
+                    added.append(e)
+                } catch {
+                    warn("« \(item.title) » : \(error.localizedDescription)")
+                }
+            }
+            p.episodes.insert(contentsOf: added, at: 0)
+            save(p)
+            selectedProjectID = p.id
+            success("\(added.count) épisode(s) de « \(feed.title) » ajouté(s).")
+        }
+    }
+
+    /// Downloads to a temporary file that keeps the URL's extension.
+    static func download(_ url: URL) async throws -> URL {
+        let (tmp, resp) = try await URLSession.shared.download(from: url)
+        if let code = (resp as? HTTPURLResponse)?.statusCode, code >= 400 {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "Téléchargement refusé (\(code))."])
+        }
+        let ext = url.pathExtension.isEmpty ? (resp.suggestedFilename.map { ($0 as NSString).pathExtension } ?? "mp3") : url.pathExtension
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-dl-\(UUID().uuidString).\(ext)")
+        try FileManager.default.moveItem(at: tmp, to: dest)
+        return dest
+    }
+
+    /// Cuts an episode's audio into parts, each a new episode (the original's choices go to the last part).
+    func split(_ episode: StoryProject.Episode, of project: StoryProject, into parts: [AudioSplitter.Part],
+               done: @escaping ([StoryProject.Episode]) -> Void) {
+        guard creatorBusy == nil, let audio = episode.audio, parts.count > 1 else { return }
+        let source = projectStore.mediaURL(audio, in: project), store = projectStore
+        creatorBusy = "Découpage"
+        Task {
+            defer { creatorBusy = nil }
+            var episodes: [StoryProject.Episode] = []
+            do {
+                for (i, part) in parts.enumerated() {
+                    creatorBusy = "Partie \(i + 1) sur \(parts.count)"
+                    let name = UUID().uuidString.lowercased() + ".mp3"
+                    let out = store.mediaURL(name, in: project)
+                    try await Task.detached { try AudioSplitter.extract(source, part: part, to: out) }.value
+                    let base = episode.title.isEmpty ? "Partie" : episode.title
+                    episodes.append(.init(title: part.title ?? "\(base) – \(i + 1)", audio: name))
+                }
+                episodes[episodes.count - 1].children = episode.children
+                done(episodes)
+                success("« \(episode.title) » découpé en \(parts.count) épisodes.")
+            } catch {
+                self.error("Découpage : \(error.localizedDescription)")
+            }
+        }
     }
 }

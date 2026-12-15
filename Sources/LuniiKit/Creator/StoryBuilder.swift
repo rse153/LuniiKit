@@ -50,40 +50,94 @@ public struct StoryBuilder: Sendable {
         let coverVoice = try await voice(project.announcement, text: title, name: "cover")
 
         // Node ids: stable across builds, so the story keeps its identity on the device.
-        func nodeID(_ kind: String, _ i: Int) -> String { UUID(nameBased: "\(project.id.uuidString)/\(kind)/\(i)").uuidString.lowercased() }
-        let menu = nodeID("menu", 0)
+        func nodeID(_ kind: String, _ id: UUID) -> String { UUID(nameBased: "\(project.id.uuidString)/\(kind)/\(id.uuidString)").uuidString.lowercased() }
+        let rootMenu = UUID(nameBased: "\(project.id.uuidString)/menu/0").uuidString.lowercased()
         var stages: [[String: Any]] = [[
             "uuid": project.id.uuidString.lowercased(), "type": "cover", "name": title, "squareOne": true,
             "image": coverImage, "audio": coverVoice,
-            "okTransition": ["actionNode": menu, "optionIndex": 0], "homeTransition": NSNull(),
+            "okTransition": ["actionNode": rootMenu, "optionIndex": 0], "homeTransition": NSNull(),
             "controlSettings": ["wheel": false, "ok": true, "home": false, "pause": false, "autoplay": false],
         ]]
         var actions: [[String: Any]] = []
-        var titles: [String] = []
-        let n = project.episodes.count
-        for (i, ep) in project.episodes.enumerated() {
-            let epTitle = ep.title.trimmingCharacters(in: .whitespaces).isEmpty ? "Épisode \(i + 1)" : ep.title
-            progress("Épisode \(i + 1) sur \(n) : \(epTitle)")
-            let img = try image(ep.image, title: epTitle, subtitle: n > 1 ? "\(i + 1) / \(n)" : nil, name: "ep\(i + 1)")
-            let announce = try await voice(ep.announcement, text: epTitle, name: "ep\(i + 1)-titre")
-            guard let audio = ep.audio else { continue }
-            let story = try sound(media(audio), name: "ep\(i + 1)-histoire", normalize: normalize)
-            let titleID = nodeID("title", i), storyID = nodeID("story", i), play = nodeID("play", i)
-            titles.append(titleID)
-            stages.append([
-                "uuid": titleID, "type": "menu.optionstage", "name": epTitle, "image": img, "audio": announce,
-                "okTransition": ["actionNode": play, "optionIndex": 0], "homeTransition": NSNull(),
-                "controlSettings": ["wheel": true, "ok": true, "home": true, "pause": false, "autoplay": false],
-            ])
-            stages.append([
-                "uuid": storyID, "type": "story", "name": epTitle, "image": NSNull(), "audio": story,
-                // At the end, the menu shows the next episode; "home" goes back to this one.
-                "okTransition": ["actionNode": menu, "optionIndex": (i + 1) % n], "homeTransition": ["actionNode": menu, "optionIndex": i],
-                "controlSettings": ["wheel": false, "ok": false, "home": true, "pause": true, "autoplay": true],
-            ])
-            actions.append(["id": play, "name": epTitle, "options": [storyID]])
+
+        /// One menu level: where it is, and whether its owner tells a story before offering it (a choice).
+        struct Frame { var menu: String; var count: Int; var index: Int; var isChoice: Bool }
+        let total = project.allEpisodes.count
+        var done = 0
+        var asset = 0
+
+        func transition(_ menu: String, _ index: Int) -> [String: Any] { ["actionNode": menu, "optionIndex": index] }
+
+        /// Where the device goes when a story without choices ends: the next entry of the nearest
+        /// plain menu (after an adventure's last choice, back to the main list).
+        func returnTarget(_ frames: [Frame]) -> [String: Any] {
+            let f = frames.last { !$0.isChoice } ?? frames[0]
+            return transition(f.menu, (f.index + 1) % f.count)
         }
-        actions.insert(["id": menu, "name": "Menu", "options": titles], at: 0)
+
+        func addList(_ list: [StoryProject.Episode], menu: String, isChoice: Bool, parents: [Frame]) async throws {
+            var options: [String] = []
+            for (i, ep) in list.enumerated() {
+                let frames = parents + [Frame(menu: menu, count: list.count, index: i, isChoice: isChoice)]
+                let epTitle = ep.title.trimmingCharacters(in: .whitespaces).isEmpty ? "Épisode \(i + 1)" : ep.title
+                done += 1
+                asset += 1
+                progress("\(done) sur \(total) : \(epTitle)")
+                let img = try image(ep.image, title: epTitle, subtitle: list.count > 1 ? "\(i + 1) / \(list.count)" : nil, name: "n\(asset)")
+                let announce = try await voice(ep.announcement, text: epTitle, name: "n\(asset)-titre")
+                let titleID = nodeID("title", ep.id), childMenu = nodeID("menu", ep.id)
+                options.append(titleID)
+                let up: Any = parents.last.map { transition($0.menu, $0.index) } ?? NSNull()
+                var titleStage: [String: Any] = [
+                    "uuid": titleID, "type": "menu.optionstage", "name": epTitle, "image": img, "audio": announce,
+                    "homeTransition": up,
+                    "controlSettings": ["wheel": true, "ok": true, "home": true, "pause": false, "autoplay": false],
+                ]
+                if let audio = ep.audio {
+                    let storyID = nodeID("story", ep.id), play = nodeID("play", ep.id)
+                    let story = try converted[ep.id] ?? sound(media(audio), name: "n\(asset)-histoire", normalize: normalize)
+                    titleStage["okTransition"] = transition(play, 0)
+                    stages.append(titleStage)
+                    stages.append([
+                        "uuid": storyID, "type": "story", "name": epTitle, "image": NSNull(), "audio": story,
+                        "okTransition": ep.children.isEmpty ? returnTarget(frames) : transition(childMenu, 0),
+                        "homeTransition": transition(menu, i),
+                        "controlSettings": ["wheel": false, "ok": false, "home": true, "pause": true, "autoplay": true],
+                    ])
+                    actions.append(["id": play, "name": epTitle, "options": [storyID]])
+                } else {
+                    titleStage["okTransition"] = transition(childMenu, 0)
+                    stages.append(titleStage)
+                }
+                if !ep.children.isEmpty {
+                    try await addList(ep.children, menu: childMenu, isChoice: ep.audio != nil, parents: frames)
+                }
+            }
+            actions.append(["id": menu, "name": "Menu", "options": options])
+        }
+        // The stories themselves are the slow part (decoding, loudness): converted in parallel first.
+        let stories = project.allEpisodes.compactMap { e in e.audio.map { (e.id, media($0)) } }
+        var converted: [UUID: String] = [:]
+        let shouldNormalize = self.normalize
+        let width = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
+        progress("Conversion des sons (\(stories.count))")
+        try await withThrowingTaskGroup(of: (UUID, String).self) { group in
+            var next = 0
+            func launch() {
+                guard next < stories.count else { return }
+                let (id, url) = stories[next]
+                let name = "s\(next + 1).mp3"
+                next += 1
+                group.addTask { (id, try sound(url, name: name, normalize: shouldNormalize)) }
+            }
+            for _ in 0..<width { launch() }
+            for try await (id, name) in group {
+                converted[id] = name
+                progress("Sons convertis : \(converted.count) sur \(stories.count)")
+                launch()
+            }
+        }
+        try await addList(project.episodes, menu: rootMenu, isChoice: false, parents: [])
 
         let json: [String: Any] = [
             "format": "v1", "version": max(1, project.version), "title": title, "description": project.description,

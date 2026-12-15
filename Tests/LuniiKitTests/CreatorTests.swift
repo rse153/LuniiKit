@@ -64,4 +64,60 @@ final class CreatorTests: XCTestCase {
             XCTAssertEqual(dev.problems(in: dev.directory(of: dev.stories[0])), [], card)
         }
     }
+
+    func testChoicesAndFolders() async throws {
+        guard AudioConverter.canTranscode, SpeechVoice.defaultVoice != nil else { throw XCTSkip("needs ffmpeg and a voice") }
+        let s = try Sandbox()
+        let store = StoryProjectStore(paths: s.paths)
+        var p = StoryProject(title: "Aventures")
+        let audio = s.dir.appendingPathComponent("a.mp3")
+        try AudioConverter.silence.write(to: audio)
+        func ep(_ t: String, audio withAudio: Bool = true, _ children: [StoryProject.Episode] = []) throws -> StoryProject.Episode {
+            var e = StoryProject.Episode(title: t, audio: withAudio ? try store.importMedia(audio, into: p) : nil)
+            e.children = children
+            return e
+        }
+        p.episodes = [
+            try ep("Le voyage", [try ep("La forêt"), try ep("La mer", [try ep("Le bateau")])]),
+            try ep("Comptines", audio: false, [try ep("A"), try ep("B")]),
+        ]
+        XCTAssertEqual(p.problems, [])
+        let zip = s.dir.appendingPathComponent("a.zip")
+        try await StoryBuilder(store: store, normalize: false).build(p, to: zip)
+        let g = try PackReader.open(zip).graph()
+        var sim = StorySimulator(graph: g)
+        func name() -> Int { sim.current }
+        sim.ok()                                   // main menu, "Le voyage"
+        let voyage = name()
+        XCTAssertEqual(sim.menu.count, 2)
+        sim.ok()                                   // plays the story
+        XCTAssertTrue(sim.soundFinished())         // then asks: forest or sea?
+        XCTAssertEqual(sim.menu.count, 2)
+        sim.wheel(1)
+        sim.ok()                                   // the sea
+        XCTAssertTrue(sim.soundFinished())         // only choice: the boat
+        XCTAssertEqual(sim.menu.count, 1)
+        sim.ok()
+        XCTAssertTrue(sim.soundFinished())         // end of the adventure: back to the main list, next entry
+        XCTAssertEqual(sim.menu.count, 2)
+        XCTAssertEqual(sim.position, 1)
+        sim.ok()                                   // folder: opens its list directly
+        XCTAssertEqual(sim.menu.count, 2)
+        XCTAssertTrue(sim.node.wheel)
+        sim.home()                                 // back up to the main list, on the folder
+        XCTAssertEqual(sim.position, 1)
+        sim.wheel(1)
+        XCTAssertEqual(name(), voyage)
+
+        let dev = try s.device("v2")
+        try dev.install(try PackReader.open(zip), catalog: s.catalog)
+        XCTAssertEqual(dev.problems(in: dev.directory(of: dev.stories[0])), [])
+    }
+
+    func testOldProjectFilesStillLoad() throws {
+        let json = #"{"id":"DE4D0000-0000-4000-8000-00000000C0DE","title":"x","episodes":[{"id":"DE4D0000-0000-4000-8000-00000000C0DF","title":"e","audio":"a.mp3","announcement":{"synthesized":{}}}]}"#
+        let p = try JSONDecoder.backup.decode(StoryProject.self, from: Data(json.utf8))
+        XCTAssertEqual(p.episodes[0].children, [])
+        XCTAssertEqual(p.allEpisodes.count, 1)
+    }
 }

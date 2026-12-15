@@ -515,14 +515,35 @@ final class AppModel {
     /// Library packs with what the filters need, filtered and sorted.
     var libraryEntries: [LibraryEntry] {
         let present = Set(stories.map(\.uuid))
-        let all = libraryItems.map { item -> LibraryEntry in
+        var all = libraryItems.map { item -> LibraryEntry in
             let info = item.identity.flatMap { catalog.info(for: $0.uuid) }
             return LibraryEntry(item: item, title: libraryTitle(item), info: info, age: LibraryEntry.age(of: item, info: info),
                                 onDevice: item.identity.map { present.contains($0.uuid) } ?? false,
                                 favorite: item.identity.map { favorites.contains($0.uuid) } ?? false)
         }
+        LibraryEntry.markDuplicates(&all)
         return LibraryEntry.sorted(all.filter { $0.matches(libraryFilter, text: filter) },
                                    by: libraryFilter.sort, ascending: libraryFilter.ascending)
+    }
+
+    var libraryDuplicateCount: Int {
+        var all = libraryItems.map { LibraryEntry(item: $0, title: libraryTitle($0), info: nil, age: nil, onDevice: false, favorite: false) }
+        LibraryEntry.markDuplicates(&all)
+        return all.filter { $0.duplicate != nil }.count
+    }
+
+    /// Moves library packs to the Trash (recoverable from the Finder).
+    func trashLibraryItems(_ ids: Set<String>) {
+        let urls = libraryItems.filter { ids.contains($0.id) }.map { library.url(of: $0) }
+        NSWorkspace.shared.recycle(urls) { [weak self] trashed, error in
+            Task { @MainActor in
+                guard let self else { return }
+                if let error { self.error("Corbeille : \(error.localizedDescription)") }
+                self.success("\(trashed.count) pack(s) mis à la corbeille.")
+                self.librarySelection.subtract(ids)
+                self.rescanLibrary()
+            }
+        }
     }
 
     /// Ages present in the library, for the filter chips.

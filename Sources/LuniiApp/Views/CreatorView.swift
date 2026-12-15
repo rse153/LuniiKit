@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// "Mes créations": stories made from the user's own audio files.
 struct CreatorView: View {
     @Environment(AppModel.self) private var model
+    @State private var podcastSheet = false
 
     var body: some View {
         @Bindable var model = model
@@ -26,8 +27,11 @@ struct CreatorView: View {
                 }
                 Divider()
                 HStack {
-                    Button { model.newProject() } label: { Label("Nouvelle histoire", systemImage: "plus") }
-                        .buttonStyle(.borderless)
+                    Menu {
+                        Button("Nouvelle histoire") { model.newProject() }
+                        Button("Depuis un podcast…") { podcastSheet = true }
+                    } label: { Label("Nouvelle histoire", systemImage: "plus") }
+                        .menuStyle(.borderlessButton).fixedSize()
                     Spacer()
                 }
                 .padding(8)
@@ -44,6 +48,7 @@ struct CreatorView: View {
                         Text("Rassemble des fichiers audio (comptines, histoires enregistrées, livres audio…) en une histoire pour la Lunii : un écran titre, puis un épisode par fichier, qu'on choisit avec la molette.")
                     } actions: {
                         Button("Nouvelle histoire") { model.newProject() }.buttonStyle(.borderedProminent)
+                        Button("Depuis un podcast…") { podcastSheet = true }
                     }
                 }
             }
@@ -61,6 +66,7 @@ struct CreatorView: View {
             }
         }
         .onAppear { if model.selectedProjectID == nil { model.selectedProjectID = model.projects.first?.id } }
+        .sheet(isPresented: $podcastSheet) { PodcastSheet(project: nil) }
     }
 
     private func confirmDelete(_ p: StoryProject) {
@@ -78,6 +84,7 @@ struct ProjectEditor: View {
     @Environment(AppModel.self) private var model
     @State var project: StoryProject
     @State private var dropTargeted = false
+    @State private var podcastSheet = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -101,27 +108,30 @@ struct ProjectEditor: View {
                 }
                 Section {
                     if project.episodes.isEmpty {
-                        Text("Glisse ici des fichiers audio ou un dossier : chaque fichier devient un épisode, dans l'ordre des noms.")
+                        Text("Glisse ici des fichiers audio ou un dossier : chaque fichier devient un épisode, dans l'ordre des noms. Tu peux aussi enregistrer au micro ou importer un podcast.")
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 60)
                     }
-                    ForEach($project.episodes) { $ep in
-                        let i = project.episodes.firstIndex { $0.id == ep.id } ?? 0
-                        EpisodeRow(project: project, episode: $ep, index: i, count: project.episodes.count) { action in
-                            switch action {
-                            case .up where i > 0: project.episodes.swapAt(i, i - 1)
-                            case .down where i + 1 < project.episodes.count: project.episodes.swapAt(i, i + 1)
-                            case .delete: project.episodes.remove(at: i)
-                            default: break
-                            }
-                        }
-                    }
+                    EpisodeList(project: project, list: $project.episodes, depth: 0)
                 } header: {
                     HStack {
-                        Text("Épisodes (\(project.episodes.count))")
+                        Text("Épisodes (\(project.allEpisodes.count))")
                         Spacer()
-                        Button("Ajouter des fichiers audio…") { chooseAudio() }
+                        if project.podcastFeed != nil {
+                            Button("Nouveaux épisodes du podcast…") { podcastSheet = true }
+                        }
+                        Menu("Ajouter") {
+                            Button("Des fichiers audio…") { chooseAudio() }
+                            Button("Un épisode enregistré au micro") { recordNew() }
+                            Button("Un dossier (un menu d'épisodes)") {
+                                project.episodes.append(.init(title: "Nouveau dossier"))
+                            }
+                        }
+                        .fixedSize()
                     }
+                } footer: {
+                    Text("Un épisode peut proposer des choix à la fin (« la forêt ou la mer ? ») : menu ⋯ › Ajouter un choix. Un dossier sans son ouvre directement sa liste.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
@@ -162,11 +172,25 @@ struct ProjectEditor: View {
             .background(.bar)
         }
         .onChange(of: project) { _, p in model.save(p) }
+        .onChange(of: model.selectedProject?.episodes) { _, eps in
+            // Episodes added by the model (podcast update) while this editor is open.
+            if let eps, eps != project.episodes, model.creatorBusy == nil { project.episodes = eps }
+        }
+        .sheet(isPresented: $podcastSheet) { PodcastSheet(project: project) }
         .onDisappear {
             MediaPreview.shared.stop()
             VoiceRecorder.shared.stopDiscarding()
-            model.projectStore.pruneMedia(of: project)
+            // Not while a download or a split is still adding files to the project.
+            if model.creatorBusy == nil { model.projectStore.pruneMedia(of: project) }
         }
+    }
+
+    private func recordNew() {
+        var e = StoryProject.Episode(title: "Épisode \(project.episodes.count + 1)")
+        e.announcement = .synthesized
+        project.episodes.append(e)
+        let key = "rec-\(e.id)"
+        Task { if let problem = await VoiceRecorder.shared.start(key: key) { model.alert = problem } }
     }
 
     private func chooseAudio() {
@@ -180,7 +204,33 @@ struct ProjectEditor: View {
     }
 }
 
-enum EpisodeAction { case up, down, delete }
+/// One level of episodes (the main list, or the choices after an episode), with its sub-levels.
+struct EpisodeList: View {
+    let project: StoryProject
+    @Binding var list: [StoryProject.Episode]
+    let depth: Int
+
+    var body: some View {
+        ForEach($list) { $ep in
+            let i = list.firstIndex { $0.id == ep.id } ?? 0
+            EpisodeRow(project: project, episode: $ep, index: i, count: list.count, depth: depth) { action in
+                guard let i = list.firstIndex(where: { $0.id == ep.id }) else { return }
+                switch action {
+                case .up where i > 0: list.swapAt(i, i - 1)
+                case .down where i + 1 < list.count: list.swapAt(i, i + 1)
+                case .delete: list.remove(at: i)
+                case .replace(let parts): list.replaceSubrange(i...i, with: parts)
+                default: break
+                }
+            }
+            if !ep.children.isEmpty {
+                EpisodeList(project: project, list: $ep.children, depth: depth + 1)
+            }
+        }
+    }
+}
+
+enum EpisodeAction { case up, down, delete, replace([StoryProject.Episode]) }
 
 struct EpisodeRow: View {
     @Environment(AppModel.self) private var model
@@ -188,45 +238,96 @@ struct EpisodeRow: View {
     @Binding var episode: StoryProject.Episode
     let index: Int
     let count: Int
+    let depth: Int
     let action: (EpisodeAction) -> Void
+    @State private var splitting = false
     private var preview: MediaPreview { MediaPreview.shared }
+    private var recorder: VoiceRecorder { VoiceRecorder.shared }
+    private var recordKey: String { "rec-\(episode.id)" }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text("\(index + 1)").font(.title3.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24)
-            ImageWell(project: project, file: $episode.image, title: episode.title, subtitle: count > 1 ? "\(index + 1) / \(count)" : nil, width: 96)
+            if depth > 0 {
+                Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+                    .padding(.leading, CGFloat(depth - 1) * 28)
+                    .help("Choix proposé après l'épisode au-dessus")
+            }
+            Text(depth > 0 ? "\(Character(UnicodeScalar(65 + index % 26)!))" : "\(index + 1)")
+                .font(.title3.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24)
+            ImageWell(project: project, file: $episode.image, title: episode.title, subtitle: count > 1 ? "\(index + 1) / \(count)" : nil,
+                      width: depth > 0 ? 80 : 96)
             VStack(alignment: .leading, spacing: 6) {
                 TextField("Titre", text: $episode.title, prompt: Text("Titre de l'épisode"))
                     .labelsHidden().textFieldStyle(.roundedBorder).font(.headline)
-                HStack(spacing: 6) {
-                    if let audio = episode.audio {
-                        let key = "audio-\(episode.id)"
-                        Button { toggle(key) { preview.play(model.projectStore.mediaURL(audio, in: project), key: key) } } label: {
-                            Image(systemName: preview.playing == key ? "stop.fill" : "play.fill")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Écouter le fichier")
-                        Text(AudioInfo.describe(model.projectStore.mediaURL(audio, in: project))).font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Label("Pas de son", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                    }
-                    Button("Remplacer…") { replaceAudio() }.buttonStyle(.link).font(.caption)
-                }
+                audioLine
                 AnnouncementControl(project: project, voice: $episode.announcement, text: episode.title, key: "ep-\(episode.id)")
             }
             Spacer()
             VStack(spacing: 4) {
                 Button { action(.up) } label: { Image(systemName: "chevron.up") }.disabled(index == 0).help("Monter")
                 Button { action(.down) } label: { Image(systemName: "chevron.down") }.disabled(index + 1 >= count).help("Descendre")
-                Button { action(.delete) } label: { Image(systemName: "trash") }.help("Retirer l'épisode")
+                Menu {
+                    Button("Ajouter un choix : fichiers audio…") { addChoices() }
+                    Button("Ajouter un choix vide") { episode.children.append(.init(title: "Choix \(episode.children.count + 1)")) }
+                    Divider()
+                    Button("Enregistrer le son au micro") { startRecording() }
+                    Button("Remplacer le son…") { replaceAudio() }
+                    if episode.audio != nil {
+                        Button("Découper en plusieurs épisodes…") { splitting = true }
+                        Button("Retirer le son (en faire un dossier)") { episode.audio = nil }
+                    }
+                    Divider()
+                    Button("Retirer l'épisode", role: .destructive) { action(.delete) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
             .buttonStyle(.borderless)
         }
         .padding(.vertical, 4)
+        .sheet(isPresented: $splitting) {
+            SplitSheet(project: project, episode: episode) { parts in action(.replace(parts)) }
+        }
     }
 
-    private func toggle(_ key: String, start: () -> Void) {
-        if preview.playing == key { preview.stop() } else { start() }
+    @ViewBuilder private var audioLine: some View {
+        HStack(spacing: 6) {
+            if recorder.recordingKey == recordKey {
+                Image(systemName: "record.circle").foregroundStyle(.red).symbolEffect(.pulse, isActive: !recorder.paused)
+                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    Text(clock(recorder.elapsed)).font(.callout.monospacedDigit())
+                }
+                Button(recorder.paused ? "Reprendre" : "Pause") { recorder.togglePause() }
+                Button("Terminer") { stopRecording() }.buttonStyle(.borderedProminent).tint(.red)
+                Button("Annuler") { recorder.stopDiscarding() }.buttonStyle(.link)
+            } else if let audio = episode.audio {
+                let key = "audio-\(episode.id)"
+                Button {
+                    if preview.playing == key { preview.stop() } else { preview.play(model.projectStore.mediaURL(audio, in: project), key: key) }
+                } label: { Image(systemName: preview.playing == key ? "stop.fill" : "play.fill") }
+                    .buttonStyle(.borderless)
+                    .help("Écouter le son de l'épisode")
+                Text(AudioInfo.describe(model.projectStore.mediaURL(audio, in: project))).font(.caption).foregroundStyle(.secondary)
+            } else if episode.children.isEmpty {
+                Label("Pas de son", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                Button("Enregistrer au micro") { startRecording() }.buttonStyle(.link).font(.caption)
+                Button("Choisir un fichier…") { replaceAudio() }.buttonStyle(.link).font(.caption)
+            } else {
+                Label("Dossier : OK ouvre ses \(episode.children.count) choix", systemImage: "folder").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func clock(_ t: TimeInterval) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
+
+    private func startRecording() {
+        preview.stop()
+        Task { if let problem = await recorder.start(key: recordKey) { model.alert = problem } }
+    }
+
+    private func stopRecording() {
+        guard let url = recorder.stop() else { return }
+        defer { try? FileManager.default.removeItem(at: url) }
+        if let name = model.importMedia(url, into: project) { episode.audio = name }
     }
 
     private func replaceAudio() {
@@ -234,6 +335,201 @@ struct EpisodeRow: View {
         p.allowedContentTypes = [.audio]
         guard p.runModal() == .OK, let url = p.url, let name = model.importMedia(url, into: project) else { return }
         episode.audio = name
+    }
+
+    private func addChoices() {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.canChooseDirectories = true
+        p.allowedContentTypes = [.audio, .folder]
+        guard p.runModal() == .OK else { return }
+        for url in AppModel.files(in: p.urls) where AppModel.audioExtensions.contains(url.pathExtension.lowercased()) {
+            if let name = model.importMedia(url, into: project) {
+                episode.children.append(.init(title: AppModel.episodeTitle(url), audio: name))
+            }
+        }
+    }
+}
+
+/// Cuts a long episode: at its chapters, at its silences, or every N minutes.
+struct SplitSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let project: StoryProject
+    let episode: StoryProject.Episode
+    let apply: ([StoryProject.Episode]) -> Void
+
+    enum Mode: Hashable { case chapters, silences, every }
+    @State private var probe: AudioSplitter.Probe?
+    @State private var silences: [(start: TimeInterval, end: TimeInterval)] = []
+    @State private var analyzing = true
+    @State private var failure: String?
+    @State private var mode: Mode = .every
+    @State private var minutes = 10
+
+    private var parts: [AudioSplitter.Part] {
+        guard let d = probe?.duration else { return [] }
+        switch mode {
+        case .chapters: return probe?.chapters ?? []
+        case .silences: return AudioSplitter.planAtSilences(duration: d, silences: silences, minPart: 120)
+        case .every: return AudioSplitter.planEvery(TimeInterval(minutes * 60), duration: d, silences: silences)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Découper « \(episode.title) »").font(.title2.bold())
+            if analyzing {
+                HStack { ProgressView().controlSize(.small); Text("Analyse du fichier (chapitres, silences)…") }
+            } else if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            } else if let d = probe?.duration {
+                Text("Durée : \(d.storyDuration) · \(probe?.chapters.count ?? 0) chapitre(s) dans le fichier · \(silences.count) silence(s) repéré(s)")
+                    .foregroundStyle(.secondary)
+                Picker("Découper", selection: $mode) {
+                    if (probe?.chapters.count ?? 0) > 1 { Text("Aux chapitres du fichier").tag(Mode.chapters) }
+                    Text("Aux silences (parties d'au moins 2 min)").tag(Mode.silences)
+                    HStack {
+                        Text("Toutes les")
+                        Stepper("\(minutes) min", value: $minutes, in: 2...60)
+                        Text("(au silence le plus proche)").foregroundStyle(.secondary)
+                    }.tag(Mode.every)
+                }
+                .pickerStyle(.radioGroup)
+                List(Array(parts.enumerated()), id: \.offset) { i, p in
+                    HStack {
+                        Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
+                        Text(p.title ?? "\(episode.title) – \(i + 1)").lineLimit(1)
+                        Spacer()
+                        Text("\(clock(p.start)) → \(clock(p.end))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(minHeight: 160)
+            }
+            HStack {
+                Spacer()
+                Button("Annuler") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Découper en \(parts.count) épisodes") {
+                    model.split(episode, of: project, into: parts) { apply($0) }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(parts.count < 2)
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+        .task {
+            guard let audio = episode.audio else { return }
+            let url = model.projectStore.mediaURL(audio, in: project)
+            do {
+                let (p, s) = try await Task.detached { (try AudioSplitter.probe(url), try AudioSplitter.silences(url)) }.value
+                probe = p
+                silences = s
+                if p.chapters.count > 1 { mode = .chapters }
+                if p.duration == nil { failure = "Durée du fichier illisible." }
+            } catch {
+                failure = error.localizedDescription
+            }
+            analyzing = false
+        }
+    }
+
+    private func clock(_ t: TimeInterval) -> String {
+        let s = Int(t)
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// Imports a podcast's episodes: into a new story, or the new ones into an existing story.
+struct PodcastSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let project: StoryProject?
+
+    @State private var address = ""
+    @State private var feed: PodcastFeed?
+    @State private var feedURL: URL?
+    @State private var chosen = Set<String>()
+    @State private var loading = false
+    @State private var failure: String?
+
+    private var known: Set<String> { Set(project?.allEpisodes.compactMap(\.source) ?? []) }
+    private var items: [PodcastFeed.Item] { (feed?.items ?? []).filter { !known.contains($0.guid) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(project == nil ? "Créer une histoire depuis un podcast" : "Nouveaux épisodes du podcast").font(.title2.bold())
+            if project == nil {
+                HStack {
+                    TextField("Lien du podcast : page radiofrance.fr, Apple Podcasts ou flux RSS", text: $address)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { load() }
+                    Button("Charger") { load() }.disabled(address.isEmpty || loading)
+                }
+                Text("Pour un usage personnel : les épisodes restent la propriété de leurs auteurs.").font(.caption).foregroundStyle(.secondary)
+            }
+            if loading { HStack { ProgressView().controlSize(.small); Text("Lecture du flux…") } }
+            if let failure { Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            if let feed {
+                HStack {
+                    Text(feed.title).font(.headline)
+                    Spacer()
+                    Text("\(chosen.count) sur \(items.count) épisode(s)").foregroundStyle(.secondary)
+                    Button("Tout") { chosen = Set(items.map(\.guid)) }.buttonStyle(.link)
+                    Button("Aucun") { chosen = [] }.buttonStyle(.link)
+                }
+                if items.isEmpty { Text("Aucun nouvel épisode.").foregroundStyle(.secondary) }
+                List(items) { item in
+                    Toggle(isOn: Binding(get: { chosen.contains(item.guid) }, set: { if $0 { chosen.insert(item.guid) } else { chosen.remove(item.guid) } })) {
+                        HStack {
+                            Text(item.title).lineLimit(1)
+                            Spacer()
+                            if let d = item.duration { Text(d.storyDuration).foregroundStyle(.secondary) }
+                            if let date = item.date { Text(date, style: .date).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                .frame(minHeight: 240)
+            }
+            HStack {
+                Spacer()
+                Button("Annuler") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(project == nil ? "Créer l'histoire" : "Ajouter") {
+                    guard let feed, let feedURL else { return }
+                    model.importPodcast(feed, from: feedURL, items: items.filter { chosen.contains($0.guid) }, into: project)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(feed == nil || chosen.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 620)
+        .task {
+            if let url = project?.podcastFeed { await fetch(url) }
+        }
+    }
+
+    private func load() {
+        Task {
+            do { await fetch(try await AppModel.podcastFeedURL(address)) } catch { failure = error.localizedDescription }
+        }
+    }
+
+    private func fetch(_ url: URL) async {
+        loading = true
+        failure = nil
+        defer { loading = false }
+        do {
+            let (f, real) = try await PodcastFeed.load(url)
+            feed = f
+            feedURL = real
+            // The 10 latest by default.
+            chosen = Set(f.items.filter { !known.contains($0.guid) }.prefix(10).map(\.guid))
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 }
 
