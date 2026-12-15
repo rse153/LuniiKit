@@ -454,7 +454,6 @@ struct Collection: ParsableCommand {
 struct Library: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Bibliothèque de packs sur le Mac (~/Documents/Lunii).",
                                                     subcommands: [Scan.self, Add.self])
-    @Option(help: "Dossier de la bibliothèque") var folder: String?
     struct Scan: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Liste les packs et indique s'ils sont sur l'appareil.")
         @Option var folder: String?
