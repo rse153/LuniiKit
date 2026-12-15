@@ -102,3 +102,30 @@ func luniiDevicePath(_ relative: String) -> String {
     if let last = parts.last, last.count >= 8 { parts[parts.count - 1] = last.uppercased() }
     return parts.joined(separator: "/")
 }
+
+extension StoryPack {
+    /// Whether the pack's content can be previewed (not encrypted for another device).
+    public var isPreviewable: Bool { !format.isDeviceBound && !format.isFlamNative }
+
+    /// Unencrypted content of a story file, for previews (images in Lunii bitmap format, sounds as provided).
+    public func plainData(_ path: String) throws -> Data {
+        guard let f = files.first(where: { $0.path == path }) else { throw CocoaError(.fileNoSuchFile) }
+        switch f.transform {
+        case .none, .audio: return try f.payload.load()
+        case .decryptGenericHeader: return LuniiCipher.generic.decryptHeader(try f.payload.load())
+        case .image: return try ImageConverter.toLuniiBitmap(try f.payload.load())
+        case .flamWholeFile: throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
+    public func graph() throws -> StoryGraph {
+        try StoryGraph(ni: plainData("ni"), li: plainData("li"), ri: plainData("ri"), si: plainData("si"))
+    }
+}
+
+extension Storyteller {
+    public func graph(of story: DeviceStory) throws -> StoryGraph {
+        try StoryGraph(ni: readPlain(story, path: "ni"), li: readPlain(story, path: "li"),
+                       ri: readPlain(story, path: "ri"), si: readPlain(story, path: "si"))
+    }
+}
