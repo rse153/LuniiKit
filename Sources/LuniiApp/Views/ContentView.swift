@@ -13,27 +13,34 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230)
         } detail: {
             Group {
-                if let dev = model.device {
-                    StoryListView(device: dev)
+                if model.showingLibrary {
+                    LibraryView()
+                } else if let dev = model.device {
+                    switch model.tab {
+                    case .stories: StoryListView(device: dev)
+                    case .collections: CollectionsView(device: dev)
+                    case .storage: StorageView(device: dev)
+                    case .backups: BackupsView(device: dev)
+                    }
                 } else {
                     EmptyDeviceView()
                 }
             }
             .overlay { if dropTargeted { DropHint() } }
             .dropDestination(for: URL.self) { urls, _ in
-                model.install(urls)
+                if model.showingLibrary { model.addToLibrary(urls) } else { model.install(urls) }
                 return true
-            } isTargeted: { dropTargeted = $0 && model.device != nil }
+            } isTargeted: { dropTargeted = $0 && (model.device != nil || model.showingLibrary) }
             .safeAreaInset(edge: .bottom) { if model.job != nil { JobBar() } }
-            .inspector(isPresented: $showInspector) {
+            .inspector(isPresented: Binding(get: { showInspector && !model.showingLibrary && model.tab == .stories }, set: { showInspector = $0 })) {
                 StoryInspector()
                     .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
             }
         }
         .searchable(text: $model.filter, placement: .toolbar, prompt: "Filtrer les histoires")
         .toolbar { toolbar }
-        .navigationTitle(model.device?.volumeName ?? "Lunii")
-        .navigationSubtitle(model.device.map { "\($0.modelName) · \($0.stories.count) histoires" } ?? "")
+        .navigationTitle(model.showingLibrary ? "Bibliothèque" : (model.device?.volumeName ?? "Lunii"))
+        .navigationSubtitle(model.showingLibrary ? "\(model.libraryItems.count) packs" : (model.device.map { "\($0.modelName) · \($0.stories.count) histoires" } ?? ""))
         .alert("Oups", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
             Button("OK") { model.alert = nil }
             Button("Journal") { model.alert = nil; model.showLog = true }
@@ -45,10 +52,21 @@ struct ContentView: View {
             VerifySheet(report: r.report)
         }
         .sheet(item: $model.simulator) { SimulatorView(source: $0) }
+        .sheet(isPresented: $model.showFirmware) { FirmwareSheet() }
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            if model.device != nil, !model.showingLibrary {
+                @Bindable var model = model
+                Picker("Vue", selection: $model.tab) {
+                    ForEach(DeviceTab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+        }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { Panels.chooseInstall(model) } label: { Label("Installer", systemImage: "plus") }
                 .help("Installer des histoires (ou glisse-dépose les packs dans la fenêtre)")
@@ -76,7 +94,14 @@ struct DeviceSidebar: View {
 
     var body: some View {
         @Bindable var model = model
-        List(selection: $model.selectedRoot) {
+        List(selection: Binding<URL?>(
+            get: { model.showingLibrary ? AppModel.libraryTag : model.selectedRoot },
+            set: { url in
+                if url == AppModel.libraryTag { model.showingLibrary = true } else { model.showingLibrary = false; model.selectedRoot = url }
+            })) {
+            Section("Sur le Mac") {
+                Label("Bibliothèque", systemImage: "books.vertical").tag(AppModel.libraryTag)
+            }
             Section("Appareils") {
                 ForEach(model.devices, id: \.root) { dev in
                     DeviceRow(device: dev).tag(dev.root)

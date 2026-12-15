@@ -11,7 +11,10 @@ struct LuniiApp: App {
         WindowGroup("Lunii", id: "main") {
             ContentView()
                 .environment(model)
-                .frame(minWidth: 820, minHeight: 520)
+                .frame(minWidth: 860, minHeight: 540)
+        }
+        Settings {
+            SettingsView().environment(model)
         }
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -48,6 +51,8 @@ struct LuniiApp: App {
                 Button("Vérifier les histoires") { model.verify() }
                 Button("Histoires perdues…") { model.showLost = true }
                 Button("Importer les clés (Lunii v3)…") { Panels.chooseKeys(model) }
+                Button("Sauvegarder la carte") { model.backup() }.keyboardShortcut("b")
+                Button("Télécharger le firmware…") { model.showFirmware = true }.disabled(model.device == nil)
                 Divider()
                 Button("Mettre à jour le catalogue officiel") { Task { await model.refreshCatalog() } }
                 Button("Importer la base STUdio (unofficial.json)…") { Panels.chooseStudioDB(model) }

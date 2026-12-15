@@ -79,6 +79,7 @@ final class StudioTests: XCTestCase {
         XCTAssertEqual(s.uuid, UUID(uuidString: "c9d3b1a2-0000-4000-8000-00000000aa01"))
         XCTAssertEqual(s.images, ["00000000.bmp", "00000001.bmp"])
         XCTAssertEqual(s.sounds, ["00000000.mp3", "00000001.mp3", "00000002.mp3"])
+        XCTAssertEqual(AudioConverter.inspectMP3(AudioConverter.silence), .init(sampleRate: 44100, mono: true))
         XCTAssertEqual(String(decoding: s.ri, as: UTF8.self), "000\\00000000000\\00000001")
         XCTAssertEqual(s.li, Data([1, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0]))
 

@@ -57,6 +57,12 @@ public enum AudioConverter {
         return info.sampleRate < 44100 || !info.mono
     }
 
+    /// ~0.25 s of silence: MPEG-1 Layer III, 32 kbit/s, 44.1 kHz, mono (zeroed frames decode to silence).
+    public static let silence: Data = {
+        let frame = Data([0xFF, 0xFB, 0x10, 0xC0]) + Data(count: 104 - 4)
+        return Data((0..<10).flatMap { _ in frame })
+    }()
+
     public static func stripTags(_ data: Data) -> Data {
         var out = data
         while case let n = id3v2Size(out), n > 0, n <= out.count { out = out.dropFirst(n) }

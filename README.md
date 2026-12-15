@@ -86,9 +86,19 @@ et avec ce projet sur des cartes simulées (Lunii v2, v3 `.md` v6 et v7, Flam) p
 **octet par octet** : les 16 combinaisons sont identiques. Seule différence voulue : en 7z, Lunii.QT oublie de
 retirer les tags ID3 des sons ; ici ils sont retirés comme pour les zip.
 
+## Au-delà de Lunii.QT
+
+- **Sauvegardes de carte** : copie complète sur le Mac (automatique au branchement, une fois par jour), incrémentale (fichiers identiques partagés). Restauration sur le même appareil, ou **transfert** des histoires vers une nouvelle Lunii/Flam (les officielles se retéléchargent via Luniistore). `lunii backup create|list|restore|transfer`
+- **Collections** : « Le soir », « Vacances »… un clic n'affiche que ces histoires (les autres sont cachées, pas effacées). `lunii collection save|apply|list|delete`
+- **Bibliothèque** (`~/Documents/Lunii` par défaut, ou celle de STUdio) : packs rangés sur le Mac, état installé/non installé, réinstallation en un clic ; les packs installés y sont copiés automatiquement. `lunii library scan|add`
+- **Stockage** : graphique d'occupation, plus grosses histoires, doublons, histoires ni sauvegardées ni dans la bibliothèque. `lunii report`
+- **Volume harmonisé** à l'installation (ffmpeg loudnorm, −16 LUFS). `lunii install --normalize`
+- **ffmpeg en un clic** (Réglages ou `lunii ffmpeg`), téléchargé depuis ffmpeg.martin-riedl.de avec vérification SHA-256.
+- **Firmware** : téléchargement du dernier firmware avec le compte Luniistore (mot de passe jamais stocké). `lunii firmware --email …`
+- Compatibilité STUdio : nœud `squareOne` en tête, son silencieux pour les nœuds sans audio, option aléatoire (`optionIndex = -1`) dans le simulateur.
+
 ## Pas encore fait
 
-- Téléchargement des firmwares (nécessite le compte Luniistore)
 - Tests sur du vrai matériel
 
 ## Licence

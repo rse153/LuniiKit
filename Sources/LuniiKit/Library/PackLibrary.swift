@@ -5,9 +5,15 @@ public struct PackIdentity: Codable, Sendable, Hashable {
     public var uuid: UUID
     public var format: String
     public var title: String?
+
+    public init(uuid: UUID, format: String, title: String?) {
+        self.uuid = uuid
+        self.format = format
+        self.title = title
+    }
 }
 
-public struct LibraryItem: Codable, Identifiable, Sendable, Hashable {
+public struct LibraryPack: Codable, Identifiable, Sendable, Hashable {
     /// Path relative to the library folder.
     public var path: String
     public var size: Int64
@@ -22,7 +28,7 @@ public final class PackLibrary: @unchecked Sendable {
     public let folder: URL
     let indexFile: URL
     private let lock = NSLock()
-    private var cache: [String: LibraryItem] = [:]
+    private var cache: [String: LibraryPack] = [:]
 
     public static var defaultFolder: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Lunii", isDirectory: true)
@@ -31,22 +37,22 @@ public final class PackLibrary: @unchecked Sendable {
     public init(folder: URL = PackLibrary.defaultFolder, paths: AppPaths = .standard) {
         self.folder = folder
         indexFile = paths.cache.appendingPathComponent("library-index.json")
-        if let d = try? Data(contentsOf: indexFile), let items = try? JSONDecoder.backup.decode([LibraryItem].self, from: d) {
+        if let d = try? Data(contentsOf: indexFile), let items = try? JSONDecoder.backup.decode([LibraryPack].self, from: d) {
             cache = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
         }
     }
 
-    public var items: [LibraryItem] { lock.withLock { cache.values.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending } } }
+    public var items: [LibraryPack] { lock.withLock { cache.values.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending } } }
 
-    public func item(for uuid: UUID) -> LibraryItem? { lock.withLock { cache.values.first { $0.identity?.uuid == uuid } } }
+    public func item(for uuid: UUID) -> LibraryPack? { lock.withLock { cache.values.first { $0.identity?.uuid == uuid } } }
 
     public var uuids: Set<UUID> { lock.withLock { Set(cache.values.compactMap { $0.identity?.uuid }) } }
 
-    public func url(of item: LibraryItem) -> URL { folder.appendingPathComponent(item.path) }
+    public func url(of item: LibraryPack) -> URL { folder.appendingPathComponent(item.path) }
 
     /// Scans the folder; only new or modified files are opened. Titles/thumbnails go to the catalog.
     @discardableResult
-    public func scan(catalog: StoryCatalog?, progress: ProgressHandler? = nil) -> [LibraryItem] {
+    public func scan(catalog: StoryCatalog?, progress: ProgressHandler? = nil) -> [LibraryPack] {
         let fm = FileManager.default
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         var found: [(String, URL, Int64, Date)] = []
@@ -59,14 +65,14 @@ public final class PackLibrary: @unchecked Sendable {
                 found.append((String(p.dropFirst(base.count + 1)), url, Int64(v.fileSize ?? 0), v.contentModificationDate ?? .distantPast))
             }
         }
-        var next: [String: LibraryItem] = [:]
+        var next: [String: LibraryPack] = [:]
         for (i, (rel, url, size, date)) in found.enumerated() {
             progress?(ProgressEvent(message: rel, completed: i, total: found.count))
             if let old = lock.withLock({ cache[rel] }), old.size == size, abs(old.modified.timeIntervalSince(date)) < 1 {
                 next[rel] = old
                 continue
             }
-            var item = LibraryItem(path: rel, size: size, modified: date)
+            var item = LibraryPack(path: rel, size: size, modified: date)
             do {
                 item.identity = try PackReader.identify(url, catalog: catalog)
             } catch {
@@ -87,7 +93,7 @@ public final class PackLibrary: @unchecked Sendable {
 
     /// Copies a pack into the library (unless the same story is already there). Returns the new item.
     @discardableResult
-    public func add(_ url: URL, identity: PackIdentity? = nil, catalog: StoryCatalog?) throws -> LibraryItem? {
+    public func add(_ url: URL, identity: PackIdentity? = nil, catalog: StoryCatalog?) throws -> LibraryPack? {
         let fm = FileManager.default
         let id = try identity ?? PackReader.identify(url, catalog: catalog)
         if item(for: id.uuid) != nil { return nil }
@@ -101,7 +107,7 @@ public final class PackLibrary: @unchecked Sendable {
         }
         try fm.copyItem(at: url, to: dest)
         let v = try dest.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        let item = LibraryItem(path: dest.lastPathComponent, size: Int64(v.fileSize ?? 0), modified: v.contentModificationDate ?? Date(), identity: id)
+        let item = LibraryPack(path: dest.lastPathComponent, size: Int64(v.fileSize ?? 0), modified: v.contentModificationDate ?? Date(), identity: id)
         lock.withLock { cache[item.path] = item }
         save()
         return item

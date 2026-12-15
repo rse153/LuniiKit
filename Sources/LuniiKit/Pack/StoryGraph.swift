@@ -104,7 +104,8 @@ public struct StorySimulator: Sendable {
         let opts = graph.options(t)
         guard !opts.isEmpty else { restart(); return }
         menu = opts
-        position = min(max(0, t.optionIndex), opts.count - 1)
+        // optionIndex -1: the device picks an option at random.
+        position = t.optionIndex < 0 ? Int.random(in: 0..<opts.count) : min(t.optionIndex, opts.count - 1)
         current = graph.nodes.indices.contains(opts[position]) ? opts[position] : 0
     }
 }

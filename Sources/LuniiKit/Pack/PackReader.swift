@@ -188,8 +188,9 @@ public enum PackReader {
                                transform: .image, encrypt: true))
         }
         for (i, name) in story.sounds.enumerated() {
-            files.append(.init(path: "sf/" + StudioStory.resourceName(i), payload: .file(try asset(name)),
-                               transform: .audio(originalName: name), encrypt: true))
+            let payload: StoryPack.Payload = name == StudioStory.silence ? .data(AudioConverter.silence) : .file(try asset(name))
+            files.append(.init(path: "sf/" + StudioStory.resourceName(i), payload: payload,
+                               transform: .audio(originalName: name == StudioStory.silence ? "silence.mp3" : name), encrypt: true))
         }
         if story.nightMode { files.append(.init(path: "nm", payload: .data(Data()), transform: .none, encrypt: false)) }
         let thumb = try? Data(contentsOf: rootURL.appendingPathComponent("thumbnail.png"))

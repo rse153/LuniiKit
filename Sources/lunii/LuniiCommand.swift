@@ -9,7 +9,8 @@ struct Lunii: AsyncParsableCommand {
         abstract: "Gère les histoires d'une Lunii (v1, v2, v3) ou d'une Flam branchée sur ce Mac.",
         subcommands: [Devices.self, Info.self, List.self, Inspect.self, Install.self, Remove.self, Hide.self, Show.self,
                       NightMode.self, Move.self, Config.self, Export.self, Verify.self, Lost.self, Catalog.self,
-                      Keys.self, Clean.self, Eject.self]
+                      Keys.self, Clean.self, Eject.self, Backup.self, Collection.self, Library.self, Report.self,
+                      FFmpeg.self, FirmwareCommand.self]
     )
 }
 
@@ -121,6 +122,8 @@ struct Install: AsyncParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Installe un ou plusieurs packs (fichiers ou dossiers de packs).")
     @OptionGroup var dev: DeviceOption
     @Argument(help: "Packs .zip, .7z, .pk, .rar… ou dossiers les contenant.") var packs: [String]
+    @Flag(help: "Harmonise le volume des sons (ffmpeg).") var normalize = false
+    @Flag(help: "Copie aussi les packs dans la bibliothèque.") var addToLibrary = false
 
     func run() async throws {
         let d = try dev.open()
@@ -146,7 +149,8 @@ struct Install: AsyncParsableCommand {
                 let pack = try PackReader.open(f)
                 let name = pack.title ?? catalog.info(for: pack.uuid)?.title ?? pack.uuid.uuidString
                 print("  \(pack.format.rawValue) — \(name)")
-                try d.install(pack, catalog: catalog, progress: progressBar("  "))
+                try d.install(pack, catalog: catalog, options: InstallOptions(normalizeVolume: normalize), progress: progressBar("  "))
+                if addToLibrary { try PackLibrary().add(f, catalog: catalog) }
                 print("  ✅ installée")
                 ok += 1
             } catch {
@@ -343,5 +347,179 @@ struct Eject: AsyncParsableCommand {
         let d = try dev.open()
         try await Volumes.eject(d.root)
         print("Éjecté : tu peux débrancher.")
+    }
+}
+
+// MARK: Backups
+
+struct Backup: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Sauvegardes complètes de la carte sur le Mac.",
+                                                    subcommands: [Create.self, ListBackups.self, Restore.self, Transfer.self])
+    struct Create: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Sauvegarde toute la carte (incrémental).")
+        @OptionGroup var dev: DeviceOption
+        @Option(help: "Nombre de sauvegardes gardées") var keep = 5
+        func run() throws {
+            let b = try CardBackups.create(try dev.open(), keep: keep, progress: progressBar("  "))
+            print("✅ \(b.url.path)")
+        }
+    }
+    struct ListBackups: ParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "list", abstract: "Liste les sauvegardes.")
+        func run() {
+            for b in CardBackups.list() {
+                print("\(b.date.formatted(date: .abbreviated, time: .shortened))  \(b.model) n° \(b.serial)  \(b.storyCount) histoires  \(b.url.lastPathComponent)")
+            }
+        }
+    }
+    static func find(_ name: String) throws -> CardBackup {
+        guard let b = CardBackups.list().first(where: { $0.url.lastPathComponent == name || $0.url.path == name }) else {
+            throw ValidationError("Sauvegarde introuvable : \(name) (voir lunii backup list)")
+        }
+        return b
+    }
+    struct Restore: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Remet la carte dans l'état d'une sauvegarde (même appareil).")
+        @OptionGroup var dev: DeviceOption
+        @Argument(help: "Nom de la sauvegarde (date)") var name: String
+        func run() throws {
+            try CardBackups.restore(try Backup.find(name), to: try dev.open(), progress: progressBar("  "))
+            print("✅ Restaurée.")
+        }
+    }
+    struct Transfer: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Réinstalle les histoires d'une sauvegarde sur un autre appareil.")
+        @OptionGroup var dev: DeviceOption
+        @Argument var name: String
+        func run() throws {
+            let r = try CardBackups.transfer(try Backup.find(name), to: try dev.open(), catalog: catalog, progress: progressBar("  "))
+            print("✅ \(r.installed.count) installée(s), \(r.alreadyThere.count) déjà présente(s), \(r.skippedOfficial.count) officielle(s) à retélécharger depuis Luniistore.")
+            for (id, e) in r.failed { print("❌ \(title(id)) : \(e)") }
+        }
+    }
+}
+
+// MARK: Collections
+
+struct Collection: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Collections d'histoires (ex. « Le soir ») : n'affiche que celles-ci sur l'appareil.",
+                                                    subcommands: [ListC.self, Save.self, Apply.self, Delete.self])
+    struct ListC: ParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "list")
+        @OptionGroup var dev: DeviceOption
+        func run() throws {
+            let d = try dev.open()
+            let list = CollectionStore().load(serial: d.serial)
+            let active = d.activeCollection(in: list)?.id
+            for c in list { print("\(c.id == active ? "▶︎" : " ") \(c.name) (\(c.stories.count) histoires)") }
+        }
+    }
+    struct Save: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Enregistre les histoires visibles comme collection.")
+        @OptionGroup var dev: DeviceOption
+        @Argument var name: String
+        func run() throws {
+            let d = try dev.open()
+            let store = CollectionStore()
+            var list = store.load(serial: d.serial).filter { $0.name != name }
+            list.append(d.currentCollection(named: name))
+            try store.save(list, serial: d.serial)
+            print("✅ « \(name) » enregistrée.")
+        }
+    }
+    struct Apply: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Affiche la collection, cache le reste.")
+        @OptionGroup var dev: DeviceOption
+        @Argument var name: String
+        func run() throws {
+            let d = try dev.open()
+            guard let c = CollectionStore().load(serial: d.serial).first(where: { $0.name == name }) else { throw ValidationError("Collection inconnue") }
+            let missing = try d.apply(c)
+            print("✅ « \(name) » appliquée\(missing.isEmpty ? "" : " (\(missing.count) histoire(s) absente(s) de l'appareil)").")
+        }
+    }
+    struct Delete: ParsableCommand {
+        @OptionGroup var dev: DeviceOption
+        @Argument var name: String
+        func run() throws {
+            let d = try dev.open()
+            let store = CollectionStore()
+            try store.save(store.load(serial: d.serial).filter { $0.name != name }, serial: d.serial)
+        }
+    }
+}
+
+// MARK: Library
+
+struct Library: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Bibliothèque de packs sur le Mac (~/Documents/Lunii).",
+                                                    subcommands: [Scan.self, Add.self])
+    @Option(help: "Dossier de la bibliothèque") var folder: String?
+    struct Scan: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Liste les packs et indique s'ils sont sur l'appareil.")
+        @Option var folder: String?
+        @OptionGroup var dev: DeviceOption
+        func run() throws {
+            let lib = PackLibrary(folder: folder.map { URL(fileURLWithPath: $0) } ?? PackLibrary.defaultFolder)
+            let onDevice = Set(((try? dev.open())?.stories ?? []).map(\.uuid))
+            for i in lib.scan(catalog: catalog) {
+                let mark = i.identity.map { onDevice.contains($0.uuid) ? "✅" : "  " } ?? "⚠️"
+                print("\(mark) \(i.identity?.title ?? i.error ?? "?")  —  \(i.path)")
+            }
+        }
+    }
+    struct Add: ParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Copie des packs dans la bibliothèque.")
+        @Option var folder: String?
+        @Argument var packs: [String]
+        func run() throws {
+            let lib = PackLibrary(folder: folder.map { URL(fileURLWithPath: $0) } ?? PackLibrary.defaultFolder)
+            for p in packs {
+                let added = try lib.add(URL(fileURLWithPath: p), catalog: catalog)
+                print(added == nil ? "⏭  déjà présent : \(p)" : "✅ \(added!.path)")
+            }
+        }
+    }
+}
+
+struct Report: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Occupation de la carte, doublons, histoires non sauvegardées.")
+    @OptionGroup var dev: DeviceOption
+    func run() throws {
+        let d = try dev.open()
+        let r = CardReport(device: d, catalog: catalog, library: PackLibrary(), backup: CardBackups.list(serial: d.serial).first)
+        print("Histoires : \(size(r.storiesSize)) · autres fichiers : \(size(r.otherSize)) · libre : \(size(r.free)) / \(size(r.total))")
+        print("\nLes plus grosses :")
+        for e in r.entries.prefix(10) { print("  \(size(e.size).padding(toLength: 10, withPad: " ", startingAt: 0)) \(e.title)\(e.story.hidden ? " (cachée)" : "")") }
+        if !r.duplicates.isEmpty {
+            print("\nDoublons :")
+            for g in r.duplicates { print("  \(g[0].title) ×\(g.count)") }
+        }
+        if !r.unprotected.isEmpty {
+            print("\nNi dans la bibliothèque ni sauvegardées :")
+            for e in r.unprotected { print("  \(e.title)") }
+        }
+    }
+}
+
+struct FFmpeg: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "ffmpeg", abstract: "Installe ffmpeg (conversion audio) pour Lunii.")
+    func run() async throws {
+        if let u = AudioConverter.ffmpegURL() { print("ffmpeg déjà disponible : \(u.path)"); return }
+        let u = try await FFmpegInstaller.install { p in FileHandle.standardError.write(Data("\r\(Int(p * 100)) %".utf8)) }
+        print("\n✅ \(u.path)")
+    }
+}
+
+struct FirmwareCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "firmware", abstract: "Télécharge le dernier firmware de l'appareil (compte Luniistore).")
+    @OptionGroup var dev: DeviceOption
+    @Option(help: "E-mail du compte Luniistore") var email: String
+    @Option(name: .shortAndLong, help: "Dossier de destination") var to: String = "."
+    func run() async throws {
+        let d = try dev.open()
+        guard let pw = getpass("Mot de passe Luniistore : ").map({ String(cString: $0) }), !pw.isEmpty else { throw ExitCode(1) }
+        let session = try await Firmware.login(email: email, password: pw)
+        for f in try await Firmware.download(for: d, auth: session, to: URL(fileURLWithPath: to)) { print("✅ \(f.path)") }
     }
 }

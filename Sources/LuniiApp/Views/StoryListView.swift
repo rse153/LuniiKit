@@ -59,6 +59,9 @@ struct StoryRow: View {
                 }
             }
             Spacer()
+            if model.libraryUUIDs.contains(story.uuid) {
+                Image(systemName: "books.vertical.fill").foregroundStyle(.teal).help("Aussi dans la bibliothèque : peut être retirée puis réinstallée")
+            }
             if story.nightMode { Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo).help("Disponible en mode nuit") }
             if story.hidden { Image(systemName: "eye.slash").foregroundStyle(.secondary).help("Cachée (protégée de la synchro Luniistore)") }
             if let size = model.sizes[story.uuid] {

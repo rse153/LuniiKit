@@ -21,9 +21,39 @@ struct Job {
     var task: Task<Void, Never>?
 }
 
+enum Prefs {
+    static let libraryFolder = "libraryFolder"
+    static let copyToLibrary = "copyToLibrary"
+    static let autoBackup = "autoBackup"
+    static let backupsToKeep = "backupsToKeep"
+    static let normalizeVolume = "normalizeVolume"
+
+    static func register() {
+        UserDefaults.standard.register(defaults: [copyToLibrary: true, autoBackup: true, backupsToKeep: 5, normalizeVolume: false])
+    }
+    static var library: URL {
+        UserDefaults.standard.string(forKey: libraryFolder).map { URL(fileURLWithPath: $0) } ?? PackLibrary.defaultFolder
+    }
+    static var installOptions: InstallOptions { InstallOptions(normalizeVolume: UserDefaults.standard.bool(forKey: normalizeVolume)) }
+}
+
+enum DeviceTab: String, CaseIterable, Identifiable {
+    case stories = "Histoires", collections = "Collections", storage = "Stockage", backups = "Sauvegardes"
+    var id: String { rawValue }
+}
+
 @MainActor @Observable
 final class AppModel {
     let catalog = StoryCatalog()
+    private(set) var library = PackLibrary(folder: Prefs.library)
+    private(set) var libraryItems: [LibraryPack] = []
+    var showingLibrary = false
+    static let libraryTag = URL(string: "lunii-app://library")!
+    var tab: DeviceTab = .stories
+    private(set) var collections: [StoryCollection] = []
+    private(set) var backups: [CardBackup] = []
+    var showFirmware = false
+    var ffmpegProgress: Double?
 
     private(set) var devices: [Storyteller] = []
     var selectedRoot: URL? { didSet { if oldValue != selectedRoot { deviceChanged() } } }
@@ -46,6 +76,7 @@ final class AppModel {
     var simulator: SimulatorSource?
 
     private var observers: [NSObjectProtocol] = []
+    private var pendingAutoBackup = Set<URL>()
     private var manualRoots: [URL] = []
 
     var device: Storyteller? { devices.first { $0.root == selectedRoot } }
@@ -56,6 +87,7 @@ final class AppModel {
     }
 
     init() {
+        Prefs.register()
         let nc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -69,6 +101,7 @@ final class AppModel {
         }
         scanDevices()
         Task { await refreshCatalogIfStale() }
+        rescanLibrary()
     }
 
     // MARK: Devices
@@ -81,6 +114,7 @@ final class AppModel {
             do {
                 next.append(try Storyteller(root: root))
                 info("\(next.last!.modelName) détectée : \(root.lastPathComponent)")
+                pendingAutoBackup.insert(root)
             } catch {
                 warn("\(root.lastPathComponent) : \(error.localizedDescription)")
             }
@@ -88,6 +122,21 @@ final class AppModel {
         devices = next
         if selectedRoot == nil || !devices.contains(where: { $0.root == selectedRoot }) {
             selectedRoot = devices.first?.root
+        }
+        runAutoBackups()
+    }
+
+    /// Backs up newly connected devices once a day (if enabled).
+    private func runAutoBackups() {
+        guard UserDefaults.standard.bool(forKey: Prefs.autoBackup), job == nil else { return }
+        for root in pendingAutoBackup {
+            guard let dev = devices.first(where: { $0.root == root }), Volumes.storytellers().contains(root) else {
+                pendingAutoBackup.remove(root); continue
+            }
+            pendingAutoBackup.remove(root)
+            if let last = CardBackups.list(serial: dev.serial).first, Calendar.current.isDateInToday(last.date) { continue }
+            backup(dev, automatic: true)
+            return
         }
     }
 
@@ -104,12 +153,15 @@ final class AppModel {
     private func deviceChanged() {
         selection = []
         sizes = [:]
+        if selectedRoot != nil { showingLibrary = false }
         reloadStories()
         if let b = device?.installBlocker { warn(b) }
     }
 
     func reloadStories() {
         stories = device?.stories ?? []
+        collections = device.map { CollectionStore().load(serial: $0.serial) } ?? []
+        backups = CardBackups.list()
         selection = selection.intersection(stories.map(\.uuid))
         loadSizes()
         for s in stories where thumbnails[s.uuid] == nil { loadThumbnail(s) }
@@ -170,8 +222,8 @@ final class AppModel {
     var isBusy: Bool { job != nil }
 
     /// Runs `work` off the main thread with a progress bar, then refreshes the list.
-    func run(_ title: String, _ work: @escaping @Sendable (Storyteller, @escaping ProgressHandler) async throws -> Void) {
-        guard let dev = device, job == nil else { return }
+    func run(_ title: String, on target: Storyteller? = nil, _ work: @escaping @Sendable (Storyteller, @escaping ProgressHandler) async throws -> Void) {
+        guard let dev = target ?? device, job == nil else { return }
         job = Job(title: title)
         let progress: ProgressHandler = { [weak self] e in
             Task { @MainActor in
@@ -191,6 +243,7 @@ final class AppModel {
             job = nil
             Volumes.clean(dev.root)
             reloadStories()
+            runAutoBackups()
         }
     }
 
@@ -203,7 +256,12 @@ final class AppModel {
         if let b = dev.installBlocker { alert = b; return }
         let files = Self.expand(urls)
         guard !files.isEmpty else { alert = "Aucun pack reconnu (zip, 7z, pk, rar…)."; return }
-        let catalog = catalog
+        let catalog = catalog, library = library
+        let options = Prefs.installOptions, copy = UserDefaults.standard.bool(forKey: Prefs.copyToLibrary)
+        if options.normalizeVolume, !AudioConverter.canTranscode {
+            alert = "L'harmonisation du volume a besoin de ffmpeg : installe-le dans les Réglages."
+            return
+        }
         run(files.count == 1 ? "Installation" : "Installation de \(files.count) packs") { [weak self] dev, progress in
             for (i, url) in files.enumerated() {
                 try Task.checkCancellation()
@@ -214,7 +272,10 @@ final class AppModel {
                 }
                 do {
                     let pack = try PackReader.open(url)
-                    try dev.install(pack, catalog: catalog, progress: progress)
+                    try dev.install(pack, catalog: catalog, options: options, progress: progress)
+                    if copy, !pack.format.isDeviceBound {
+                        _ = try? library.add(url, identity: PackIdentity(uuid: pack.uuid, format: pack.format.rawValue, title: pack.title), catalog: catalog)
+                    }
                     let name = pack.title ?? catalog.info(for: pack.uuid)?.title ?? url.lastPathComponent
                     await self?.success("Installée : \(name)")
                 } catch is CancellationError {
@@ -366,6 +427,128 @@ final class AppModel {
     func revealInFinder(_ story: DeviceStory) {
         guard let dev = device else { return }
         NSWorkspace.shared.activateFileViewerSelecting([dev.directory(of: story)])
+    }
+
+    // MARK: Library
+
+    func setLibraryFolder(_ url: URL) {
+        UserDefaults.standard.set(url.path, forKey: Prefs.libraryFolder)
+        library = PackLibrary(folder: url)
+        libraryItems = library.items
+        rescanLibrary()
+    }
+
+    func rescanLibrary() {
+        let lib = library, catalog = catalog
+        libraryItems = lib.items
+        Task {
+            let items = await Task.detached { lib.scan(catalog: catalog) }.value
+            if lib === library { libraryItems = items }
+        }
+    }
+
+    func addToLibrary(_ urls: [URL]) {
+        let lib = library, catalog = catalog
+        let files = Self.expand(urls)
+        Task {
+            var added = 0
+            for f in files {
+                do { if try await Task.detached(operation: { try lib.add(f, catalog: catalog) }).value != nil { added += 1 } } catch {
+                    self.warn("\(f.lastPathComponent) : \(error.localizedDescription)")
+                }
+            }
+            success("\(added) pack(s) ajouté(s) à la bibliothèque.")
+            rescanLibrary()
+        }
+    }
+
+    var libraryUUIDs: Set<UUID> { Set(libraryItems.compactMap { $0.identity?.uuid }) }
+
+    // MARK: Collections
+
+    func saveCollection(_ c: StoryCollection) {
+        guard let dev = device else { return }
+        var list = collections
+        if let i = list.firstIndex(where: { $0.id == c.id }) { list[i] = c } else { list.append(c) }
+        do { try CollectionStore().save(list, serial: dev.serial) } catch { self.error(error.localizedDescription) }
+        collections = list
+    }
+
+    func deleteCollection(_ c: StoryCollection) {
+        guard let dev = device else { return }
+        let list = collections.filter { $0.id != c.id }
+        try? CollectionStore().save(list, serial: dev.serial)
+        collections = list
+    }
+
+    func apply(_ c: StoryCollection) {
+        var missing: [UUID] = []
+        perform { missing = try $0.apply(c) }
+        success("Collection « \(c.name) » appliquée" + (missing.isEmpty ? "." : " (\(missing.count) histoire(s) plus sur l'appareil)."))
+    }
+
+    // MARK: Backups
+
+    func backup(_ dev: Storyteller? = nil, automatic: Bool = false) {
+        guard let dev = dev ?? device else { return }
+        let keep = max(1, UserDefaults.standard.integer(forKey: Prefs.backupsToKeep))
+        run(automatic ? "Sauvegarde automatique" : "Sauvegarde", on: dev) { [weak self] dev, p in
+            let b = try CardBackups.create(dev, keep: keep, progress: p)
+            await self?.success("Carte sauvegardée (\(b.storyCount) histoires).")
+        }
+    }
+
+    func restore(_ b: CardBackup) {
+        run("Restauration") { [weak self] dev, p in
+            try CardBackups.restore(b, to: dev, progress: p)
+            await self?.success("Carte restaurée au \(b.date.formatted(date: .abbreviated, time: .shortened)).")
+        }
+    }
+
+    func transfer(_ b: CardBackup) {
+        let catalog = catalog, options = Prefs.installOptions
+        run("Transfert des histoires") { [weak self] dev, p in
+            let r = try CardBackups.transfer(b, to: dev, catalog: catalog, options: options, progress: p)
+            await self?.success("\(r.installed.count) histoire(s) transférée(s), \(r.alreadyThere.count) déjà présente(s).")
+            if !r.skippedOfficial.isEmpty {
+                await self?.warn("\(r.skippedOfficial.count) histoire(s) officielle(s) à retélécharger depuis l'app Luniistore.")
+            }
+            for (id, e) in r.failed { await self?.error("\(catalog.info(for: id)?.title ?? id.shortID) : \(e)") }
+        }
+    }
+
+    func deleteBackup(_ b: CardBackup) {
+        do { try CardBackups.delete(b) } catch { self.error(error.localizedDescription) }
+        backups = CardBackups.list()
+    }
+
+    // MARK: Tools
+
+    func installFFmpeg() {
+        guard ffmpegProgress == nil else { return }
+        ffmpegProgress = 0
+        Task {
+            do {
+                _ = try await FFmpegInstaller.install { p in Task { @MainActor in self.ffmpegProgress = p } }
+                success("ffmpeg installé.")
+            } catch {
+                self.error("Installation de ffmpeg impossible : \(error.localizedDescription)")
+            }
+            ffmpegProgress = nil
+        }
+    }
+
+    func downloadFirmware(email: String, password: String, to folder: URL) async -> String? {
+        guard let dev = device else { return "Aucun appareil." }
+        do {
+            let session = try await Firmware.login(email: email, password: password)
+            let files = try await Firmware.download(for: dev, auth: session, to: folder)
+            success("Firmware téléchargé : \(files.map(\.lastPathComponent).joined(separator: ", "))")
+            NSWorkspace.shared.activateFileViewerSelecting(files)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     // MARK: Log

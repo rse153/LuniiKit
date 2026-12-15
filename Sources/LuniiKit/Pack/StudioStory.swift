@@ -20,6 +20,9 @@ public struct StudioStory: Sendable {
     public var ni = Data()
     public var li = Data()
 
+    /// Pseudo asset name standing for a generated silent sound.
+    public static let silence = "\u{0}silence"
+
     static let nodeSize = 0x2C
     static let niHeaderSize = 0x200
 
@@ -31,7 +34,9 @@ public struct StudioStory: Sendable {
 
     public init(json data: Data) throws {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure("racine") }
-        guard let stages = root["stageNodes"] as? [[String: Any]], !stages.isEmpty else { throw Failure("aucun stageNode") }
+        guard var stages = root["stageNodes"] as? [[String: Any]], !stages.isEmpty else { throw Failure("aucun stageNode") }
+        // The entry node ("squareOne") comes first, as in STUdio.
+        if let i = stages.firstIndex(where: { $0["squareOne"] as? Bool == true }), i > 0 { stages.insert(stages.remove(at: i), at: 0) }
         let actions = root["actionNodes"] as? [[String: Any]] ?? []
 
         guard let firstID = stages[0]["uuid"] as? String, let id = UUID(flexible: firstID) else { throw Failure("uuid du premier nœud") }
@@ -49,7 +54,9 @@ public struct StudioStory: Sendable {
                 imageIndex[img] = images.count
                 images.append(img)
             }
-            if let snd = s["audio"] as? String, soundIndex[snd] == nil {
+            // The device needs a sound on every node: STUdio uses a short silence when there is none.
+            let snd = (s["audio"] as? String) ?? Self.silence
+            if soundIndex[snd] == nil {
                 soundIndex[snd] = sounds.count
                 sounds.append(snd)
             }
@@ -85,7 +92,7 @@ public struct StudioStory: Sendable {
         for s in stages {
             var node = Data()
             node.appendLE(Int32((s["image"] as? String).flatMap { imageIndex[$0] } ?? -1))
-            node.appendLE(Int32((s["audio"] as? String).flatMap { soundIndex[$0] } ?? -1))
+            node.appendLE(Int32(soundIndex[(s["audio"] as? String) ?? Self.silence] ?? -1))
             for key in ["okTransition", "homeTransition"] {
                 if let t = s[key] as? [String: Any], let aid = t["actionNode"] as? String {
                     guard let a = actionStart[aid] else { throw Failure("actionNode \(aid) introuvable") }
