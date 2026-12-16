@@ -12,7 +12,6 @@ struct PodcastBrowserView: View {
 
     @State private var source: Source = .radioFrance
     @State private var station = "Tout"
-    @State private var filter = ""
     @State private var term = ""
     @State private var loading = false
     @State private var failure: String?
@@ -21,6 +20,8 @@ struct PodcastBrowserView: View {
 
     private var shows: [PodcastShow] {
         let all = model.podcastShows[source == .search ? "search:" + term : source.rawValue] ?? []
+        // The window's search field (toolbar) filters the cards.
+        let filter = model.filter.trimmingCharacters(in: .whitespaces)
         return all.filter { (station == "Tout" || source != .radioFrance || $0.group == station)
             && (filter.isEmpty || $0.title.localizedStandardContains(filter) || ($0.author ?? "").localizedStandardContains(filter)) }
     }
@@ -47,7 +48,6 @@ struct PodcastBrowserView: View {
                         .frame(maxWidth: 280)
                         .onSubmit { Task { await load(force: true) } }
                 } else if source != .mine {
-                    TextField("Filtrer", text: $filter).textFieldStyle(.roundedBorder).frame(maxWidth: 200)
                     Button { Task { await load(force: true) } } label: { Image(systemName: "arrow.clockwise") }.help("Recharger")
                 }
                 Button("Ajouter par lien…") { picked = PodcastShow(title: "", link: URL(string: "about:blank")!) }

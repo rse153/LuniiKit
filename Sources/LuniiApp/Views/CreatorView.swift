@@ -14,7 +14,7 @@ struct CreatorView: View {
         HSplitView {
             VStack(spacing: 0) {
                 List(selection: $model.selectedProjectID) {
-                    ForEach(model.projects) { p in
+                    ForEach(model.projects.filter { model.filter.isEmpty || $0.title.localizedStandardContains(model.filter) }) { p in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title.isEmpty ? "Sans titre" : p.title).lineLimit(1)
                             Text("\(p.episodes.count) épisode\(p.episodes.count > 1 ? "s" : "")").font(.caption).foregroundStyle(.secondary)

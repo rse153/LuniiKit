@@ -55,7 +55,8 @@ struct ContentView: View {
                 }
             }
         }
-        .searchable(text: $model.filter, placement: .toolbar, prompt: "Filtrer les histoires")
+        .searchable(text: $model.filter, placement: .toolbar,
+                    prompt: model.showingPodcasts ? "Filtrer les podcasts" : model.showingCreator ? "Filtrer mes créations" : "Filtrer les histoires")
         .toolbar { toolbar }
         .navigationTitle(model.showingPodcasts ? "Podcasts" : model.showingCreator ? "Mes créations" : model.showingLibrary ? "Bibliothèque" : (model.device?.volumeName ?? "Lunii"))
         .navigationSubtitle(model.showingPodcasts ? "Choisis des épisodes pour en faire une histoire" : model.showingCreator ? "\(model.projects.count) histoire\(model.projects.count > 1 ? "s" : "")"
