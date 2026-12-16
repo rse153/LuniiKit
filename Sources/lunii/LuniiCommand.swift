@@ -10,7 +10,7 @@ struct Lunii: AsyncParsableCommand {
         subcommands: [Devices.self, Info.self, List.self, Inspect.self, Install.self, Remove.self, Hide.self, Show.self,
                       NightMode.self, Move.self, Config.self, Export.self, Verify.self, Lost.self, Catalog.self,
                       Keys.self, Clean.self, Eject.self, Backup.self, Collection.self, Library.self, Report.self,
-                      FirmwareCommand.self]
+                      FirmwareCommand.self, Podcast.self]
     )
 }
 
@@ -511,5 +511,53 @@ struct FirmwareCommand: AsyncParsableCommand {
         guard let pw = getpass("Mot de passe Luniistore : ").map({ String(cString: $0) }), !pw.isEmpty else { throw ExitCode(1) }
         let session = try await Firmware.login(email: email, password: pw)
         for f in try await Firmware.download(for: d, auth: session, to: URL(fileURLWithPath: to)) { print("✅ \(f.path)") }
+    }
+}
+
+struct Podcast: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Lit un podcast (flux RSS, Apple Podcasts, page radiofrance.fr), ou vérifie tout le catalogue jeunesse de Radio France.")
+
+    @Argument(help: "Lien du podcast.")
+    var link: String?
+
+    @Flag(help: "Charge chaque podcast du catalogue Radio France jeunesse et dit lesquels ne marchent pas.")
+    var checkRadioFrance = false
+
+    func run() async throws {
+        if checkRadioFrance {
+            let shows = try await PodcastDirectory.radioFranceKids()
+            print("\(shows.count) podcasts")
+            var failed = 0
+            try await withThrowingTaskGroup(of: String.self) { group in
+                var pending = shows[...]
+                func next() {
+                    guard let show = pending.popFirst() else { return }
+                    group.addTask {
+                        do {
+                            let (feed, keep) = try await PodcastFeed.load(show.link)
+                            let first = feed.items.first.map { feed.menuTitle($0) } ?? "-"
+                            return "OK    \(feed.items.count)\t\(feed.isSerial ? "série" : "     ")\t\(show.group ?? "")\t\(show.title) → « \(first) »\t\(keep == show.link ? "page" : "flux")"
+                        } catch {
+                            return "ÉCHEC \(show.group ?? "")\t\(show.title)\t\(show.link.absoluteString)\t\(error.localizedDescription)"
+                        }
+                    }
+                }
+                for _ in 0..<2 { next() }
+                while let line = try await group.next() {
+                    if line.hasPrefix("ÉCHEC") { failed += 1 }
+                    print(line)
+                    next()
+                }
+            }
+            print("\(failed) échec(s) sur \(shows.count)")
+            return
+        }
+        guard let link, let url = URL(string: link) else { throw ValidationError("Donne un lien.") }
+        let (feed, keep) = try await PodcastFeed.load(url)
+        print("\(feed.title) — \(feed.items.count) épisodes\(feed.isSerial ? " (série)" : "") — \(keep.absoluteString)")
+        for item in feed.items {
+            print("  \(feed.menuTitle(item))  [\(item.duration.map { "\(Int($0 / 60)) min" } ?? "?")]  \(item.audioURL.lastPathComponent)")
+        }
     }
 }

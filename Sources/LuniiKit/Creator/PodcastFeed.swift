@@ -34,7 +34,13 @@ public struct PodcastFeed: Sendable {
 
     public enum Failure: Error, LocalizedError {
         case notAFeed
-        public var errorDescription: String? { "Ce lien n'est pas un flux de podcast (RSS) avec des épisodes audio." }
+        case busy
+        public var errorDescription: String? {
+            switch self {
+            case .notAFeed: "Ce lien n'est pas un flux de podcast (RSS) avec des épisodes audio."
+            case .busy: "Le site du podcast est surchargé ou limite les demandes : réessaie dans une minute."
+            }
+        }
     }
 
     /// Loads a podcast from a feed URL, an Apple Podcasts link, or a web page that links to its feed
@@ -45,11 +51,25 @@ public struct PodcastFeed: Sendable {
         let data = try await fetch(url, session: session)
         if let feed = try? parse(data) { return (feed, url) }
         let html = String(decoding: data, as: UTF8.self)
-        if let series = RadioFrance.series(in: html, page: url) {
-            return (try await RadioFrance.load(series, page: url, firstPage: html, session: session), url)
+        // The page's own feed, when it declares one.
+        // (Radio France leaves some feeds with a single "find all episodes in our app" item: not a podcast.)
+        let radioFrance = url.host?.hasSuffix("radiofrance.fr") == true
+        func usable(_ f: PodcastFeed) -> Bool { !radioFrance || f.items.contains { !$0.isPromo } }
+        if let own = linkedFeed(in: html, base: url), own != url, let feed = try? parse(try await fetch(own, session: session)), usable(feed) {
+            return (feed, own)
         }
-        guard let found = discover(in: html, base: url), found != url else { throw Failure.notAFeed }
-        return (try parse(try await fetch(found, session: session)), found)
+        if let series = RadioFrance.series(in: html, page: url),
+           let feed = try? await RadioFrance.load(series, page: url, firstPage: html, session: session) {
+            return (feed, url)
+        }
+        if let found = discover(in: html, base: url), found != url, let feed = try? parse(try await fetch(found, session: session)), usable(feed) {
+            return (feed, found)
+        }
+        // Radio France podcasts and series without a feed: episodes listed in the pages.
+        if radioFrance {
+            return (try await RadioFrance.loadEmbedded(page: url, html: html, session: session), url)
+        }
+        throw Failure.notAFeed
     }
 
     /// Episode title for a menu: without the series name and "3/10" a serial repeats in every title
@@ -58,7 +78,7 @@ public struct PodcastFeed: Sendable {
         var t = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = title.trimmingCharacters(in: .whitespaces)
         if !name.isEmpty, t.lowercased().hasPrefix(name.lowercased()) { t = String(t.dropFirst(name.count)) }
-        if let r = t.range(of: #"^[\s,:–-]*(\(?\d+\s*/\s*\d+\)?|épisode\s*\d+|ep\.?\s*\d+)?[\s,:.–-]*"#, options: [.regularExpression, .caseInsensitive]) {
+        if let r = t.range(of: #"^[\s,:–·-]*((épisode|ep\.?)\s*\d+(\s*/\s*\d+)?|\(?\d+\s*/\s*\d+\)?)?[\s,:.–·-]*"#, options: [.regularExpression, .caseInsensitive]) {
             t.removeSubrange(r)
         }
         t = t.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -82,7 +102,19 @@ public struct PodcastFeed: Sendable {
         // The system's default User-Agent: some hosts (Radio France) stall requests with a made-up one.
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
-        return try await session.data(for: req).0
+        let (data, response) = try await session.data(for: req)
+        if let code = (response as? HTTPURLResponse)?.statusCode, code == 429 || code == 503 {
+            throw Failure.busy
+        }
+        return data
+    }
+
+    /// `<link type="application/rss+xml" href=…>` in an HTML page.
+    static func linkedFeed(in html: String, base: URL) -> URL? {
+        guard let r = html.range(of: #"<link[^>]+application/(rss|atom)\+xml[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
+              let h = html[r].range(of: #"href="[^"]+""#, options: .regularExpression) else { return nil }
+        let href = html[r][h].dropFirst(6).dropLast()
+        return URL(string: String(href).replacingOccurrences(of: "&amp;", with: "&"), relativeTo: base)?.absoluteURL
     }
 
     /// Feed link in an HTML page: `<link type="application/rss+xml">`, else a Radio France podcast feed.

@@ -186,5 +186,32 @@ final class RadioFranceTests: XCTestCase {
         XCTAssertEqual(t("Tina et les boucliers de Mars (2/10) - La colère"), "La colère")
         XCTAssertEqual(t("Un autre titre"), "Un autre titre")
         XCTAssertEqual(t("Tina et les boucliers de Mars"), "Tina et les boucliers de Mars")
+        XCTAssertEqual(t("Épisode 1/3 · Le départ pour le Népal "), "Le départ pour le Népal")
+        XCTAssertEqual(t("Épisode 4 : Le retour"), "Le retour")
+        XCTAssertEqual(t("1001 pattes"), "1001 pattes")
+    }
+
+    func testRadioFrancePageWithoutFeed() {
+        let page = URL(string: "https://www.radiofrance.fr/franceculture/podcasts/les-aventures-du-petit-nicolas")!
+        let html = """
+        <link rel="alternate" type="application/rss+xml" href="https://radiofrance-podcast.net/podcast09/podcast_x.xml?a=1&amp;b=2">
+        <a href="/franceculture/podcasts/serie-les-aventures-du-petit-nicolas-saison-2">S2</a>
+        <a href="/franceculture/podcasts/serie-les-aventures-du-petit-nicolas-saison-1">S1</a>
+        <a href="/franceculture/podcasts/serie-autre-chose">x</a>
+        {__typename:"Expression",type:"episode",id:"11111111-1111-1111-1111-111111111111",manifestation:{__typename:"ManifestationAudio",duration:300},startDate:1700000000,titleProps:{href:"",text:"x",title:"Fin août"},conceptId:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}
+        {__typename:"Expression",type:"episode",id:"22222222-2222-2222-2222-222222222222",duration:280,titleProps:{href:"",title:"Épisode 2/3 · L\\"ombre\\u00a0du yéti"},conceptId:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}
+        {__typename:"Expression",type:"episode",id:"11111111-1111-1111-1111-111111111111",titleProps:{title:"Fin août"},conceptId:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}
+        {__typename:"Expression",type:"episode",id:"33333333-3333-3333-3333-333333333333",titleProps:{title:"Recommandé ailleurs"},conceptId:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}
+        """
+        let episodes = RadioFrance.embeddedEpisodes(in: html)
+        XCTAssertEqual(episodes.map(\.title), ["Fin août", "Épisode 2/3 · L\"ombre\u{a0}du yéti"])
+        XCTAssertEqual(episodes.first?.duration, 300)
+        XCTAssertEqual(episodes.first?.date, Date(timeIntervalSince1970: 1700000000))
+        XCTAssertEqual(RadioFrance.seasonLinks(in: html, page: page).map(\.lastPathComponent),
+                       ["serie-les-aventures-du-petit-nicolas-saison-1", "serie-les-aventures-du-petit-nicolas-saison-2"])
+        XCTAssertEqual(PodcastFeed.linkedFeed(in: html, base: page)?.absoluteString,
+                       "https://radiofrance-podcast.net/podcast09/podcast_x.xml?a=1&b=2")
+        XCTAssertEqual(RadioFrance.cleanTitle("Écouter Les Aventures du Petit Nicolas sur France Culture"), "Les Aventures du Petit Nicolas")
+        XCTAssertEqual(RadioFrance.cleanTitle("Tina : un podcast à écouter en ligne"), "Tina")
     }
 }
