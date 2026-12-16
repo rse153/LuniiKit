@@ -19,6 +19,7 @@ struct StoryListView: View {
                 } actions: {
                     Button("Installer des histoires…") { Panels.chooseInstall(model) }
                 }
+                .frame(maxHeight: .infinity)
             } else {
                 List(selection: $model.selection) {
                     ForEach(model.visibleStories) { story in

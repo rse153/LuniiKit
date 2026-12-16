@@ -35,12 +35,14 @@ struct LibraryView: View {
                 } description: {
                     Text("Glisse des packs ici pour les ranger sur ton Mac. Tu pourras les remettre sur la Lunii quand tu veux.")
                 }
+                .frame(maxHeight: .infinity)
             } else if entries.isEmpty {
                 ContentUnavailableView {
                     Label("Aucun pack ne correspond", systemImage: "line.3.horizontal.decrease.circle")
                 } actions: {
                     Button("Effacer les filtres") { model.libraryFilter.reset(); model.filter = "" }
                 }
+                .frame(maxHeight: .infinity)
             } else {
                 List(entries, selection: $model.librarySelection) { entry in
                     LibraryRow(entry: entry).tag(entry.id)
@@ -258,6 +260,7 @@ struct CollectionsView: View {
             if model.collections.isEmpty {
                 ContentUnavailableView("Aucune collection", systemImage: "rectangle.stack",
                                        description: Text("Crée-en une à partir des histoires visibles en ce moment."))
+                    .frame(maxHeight: .infinity)
             } else {
                 List(model.collections) { c in
                     HStack {
