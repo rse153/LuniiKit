@@ -23,10 +23,25 @@ public struct LibraryPack: Codable, Identifiable, Sendable, Hashable {
     public var modified: Date
     public var identity: PackIdentity?
     public var error: String?
+    /// Only in iCloud for now (not downloaded on this device): identity comes from the shared index.
+    public var inCloud: Bool?
+    /// Cover of a pack the catalog doesn't know (small image), shared with the other devices.
+    public var thumbnail: Data?
     public var id: String { path }
+
+    public init(path: String, size: Int64, modified: Date, identity: PackIdentity? = nil, error: String? = nil) {
+        self.path = path
+        self.size = size
+        self.modified = modified
+        self.identity = identity
+        self.error = error
+    }
 }
 
-/// A folder of story packs on the Mac.
+/// A folder of story packs (on the Mac, or in iCloud Drive shared between devices and people).
+///
+/// Next to the packs, `index-lunii.json` records what each pack is (identity, cover), so a device
+/// where the packs are still only in iCloud can list them without downloading them.
 public final class PackLibrary: @unchecked Sendable {
     public let folder: URL
     let indexFile: URL
@@ -53,41 +68,179 @@ public final class PackLibrary: @unchecked Sendable {
 
     public func url(of item: LibraryPack) -> URL { folder.appendingPathComponent(item.path) }
 
+    public static let sharedIndexName = "index-lunii.json"
+    var sharedIndexFile: URL { folder.appendingPathComponent(Self.sharedIndexName) }
+
+    /// A pack file found in the folder.
+    struct Found {
+        var path: String
+        var url: URL
+        var size: Int64
+        var modified: Date
+        var inCloud: Bool
+    }
+
+    /// Lists the packs, including those iCloud hasn't downloaded yet (".Name.zip.icloud" placeholders
+    /// or dataless files).
+    func listFiles() -> [Found] {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .ubiquitousItemDownloadingStatusKey]
+        var found: [Found] = []
+        // The enumerator may hand back resolved paths (/private/var… for /var…): compare resolved paths.
+        let base = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let e = fm.enumerator(at: folder, includingPropertiesForKeys: keys) else { return [] }
+        for case let url as URL in e {
+            var name = url.lastPathComponent
+            var placeholder = false
+            if name.hasPrefix(".") {
+                guard name.hasSuffix(".icloud") else {
+                    if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { e.skipDescendants() }
+                    continue
+                }
+                name = String(name.dropFirst().dropLast(".icloud".count))
+                placeholder = true
+            }
+            guard Archive.supportedExtensions.contains((name as NSString).pathExtension.lowercased()),
+                  let v = try? url.resourceValues(forKeys: Set(keys)), v.isRegularFile == true else { continue }
+            let p = url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(name).standardizedFileURL.path
+            guard p.hasPrefix(base + "/") else { continue }
+            let rel = String(p.dropFirst(base.count + 1))
+            let real = folder.appendingPathComponent(rel)
+            let status = v.ubiquitousItemDownloadingStatus
+            let inCloud = placeholder || (status != nil && status != .current && status != .downloaded)
+            var size = Int64(v.fileSize ?? 0)
+            if placeholder, let d = try? Data(contentsOf: url),
+               let plist = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] {
+                size = (plist["NSURLFileSizeKey"] as? NSNumber)?.int64Value ?? 0
+            }
+            found.append(Found(path: rel, url: real, size: size,
+                               modified: v.contentModificationDate ?? .distantPast, inCloud: inCloud))
+        }
+        return found
+    }
+
+    /// What the other devices found (`index-lunii.json` in the folder).
+    func readSharedIndex() -> [String: LibraryPack] {
+        guard let d = try? Data(contentsOf: sharedIndexFile), let items = try? JSONDecoder.backup.decode([LibraryPack].self, from: d) else { return [:] }
+        return Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
     /// Scans the folder; only new or modified files are opened. Titles/thumbnails go to the catalog.
+    /// Packs still in iCloud are not downloaded: they are known through the shared index, else by name.
     @discardableResult
     public func scan(catalog: StoryCatalog?, progress: ProgressHandler? = nil) -> [LibraryPack] {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        var found: [(String, URL, Int64, Date)] = []
-        let base = folder.standardizedFileURL.path
-        if let e = fm.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey], options: [.skipsHiddenFiles]) {
-            for case let url as URL in e where Archive.supportedExtensions.contains(url.pathExtension.lowercased()) {
-                guard let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]), v.isRegularFile == true else { continue }
-                let p = url.standardizedFileURL.path
-                guard p.hasPrefix(base + "/") else { continue }
-                found.append((String(p.dropFirst(base.count + 1)), url, Int64(v.fileSize ?? 0), v.contentModificationDate ?? .distantPast))
-            }
-        }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let found = listFiles()
+        let shared = readSharedIndex()
         var next: [String: LibraryPack] = [:]
-        for (i, (rel, url, size, date)) in found.enumerated() {
-            progress?(ProgressEvent(message: rel, completed: i, total: found.count))
-            if let old = lock.withLock({ cache[rel] }), old.size == size, abs(old.modified.timeIntervalSince(date)) < 1,
-               old.identity == nil || old.identity?.nightMode != nil {
-                next[rel] = old
-                continue
+        for (i, f) in found.enumerated() {
+            progress?(ProgressEvent(message: f.path, completed: i, total: found.count))
+            let sameSize = { (old: LibraryPack) in old.size == f.size || f.size == 0 }
+            var item: LibraryPack
+            if let old = lock.withLock({ cache[f.path] }), sameSize(old), f.inCloud || abs(old.modified.timeIntervalSince(f.modified)) < 1,
+               old.identity == nil || old.identity?.nightMode != nil, old.identity != nil || old.error != nil || f.inCloud {
+                item = old
+            } else if let known = shared[f.path], known.identity != nil, sameSize(known) {
+                item = known
+            } else if f.inCloud {
+                item = LibraryPack(path: f.path, size: f.size, modified: f.modified)
+            } else {
+                item = LibraryPack(path: f.path, size: f.size, modified: f.modified)
+                do {
+                    item.identity = try PackReader.identify(f.url, catalog: catalog)
+                } catch {
+                    item.error = error.localizedDescription
+                }
             }
-            var item = LibraryPack(path: rel, size: size, modified: date)
-            do {
-                item.identity = try PackReader.identify(url, catalog: catalog)
-            } catch {
-                item.error = error.localizedDescription
+            if item.thumbnail == nil, let known = shared[f.path], known.identity?.uuid == item.identity?.uuid { item.thumbnail = known.thumbnail }
+            // Covers of packs the official catalog doesn't know travel with the index.
+            if !f.inCloud, item.thumbnail == nil, let id = item.identity, catalog?.info(for: id.uuid)?.official != true,
+               let cover = PackReader.coverImage(f.url), cover.count < 300_000 {
+                item.thumbnail = cover
             }
-            next[rel] = item
+            item.inCloud = f.inCloud ? true : nil
+            if !f.inCloud { item.size = f.size; item.modified = f.modified }
+            next[f.path] = item
         }
         lock.withLock { cache = next }
         save()
+        saveSharedIndex(previous: shared)
         progress?(ProgressEvent(message: "", completed: found.count, total: found.count))
         return items
+    }
+
+    /// Updates `index-lunii.json` when this device learnt something (iCloud then syncs it).
+    private func saveSharedIndex(previous: [String: LibraryPack]) {
+        var merged: [String: LibraryPack] = [:]
+        for item in items {
+            var entry = item
+            entry.inCloud = nil
+            if entry.identity == nil, let old = previous[item.path], old.identity != nil { entry = old }
+            guard entry.identity != nil else { continue }
+            merged[item.path] = entry
+        }
+        func key(_ d: [String: LibraryPack]) -> [String: String] {
+            d.mapValues { "\($0.identity?.uuid.uuidString ?? "")|\($0.size)|\($0.identity?.nightMode.map(String.init) ?? "")|\($0.thumbnail?.count ?? 0)" }
+        }
+        guard key(merged) != key(previous) else { return }
+        let list = merged.values.sorted { $0.path < $1.path }
+        guard let d = try? JSONEncoder.backup.encode(list) else { return }
+        try? d.write(to: sharedIndexFile, options: .atomic)
+    }
+
+    /// The pack's file, downloaded from iCloud first if needed (blocks until it's there).
+    public func localURL(of item: LibraryPack, progress: ProgressHandler? = nil) throws -> URL {
+        let url = self.url(of: item)
+        let fm = FileManager.default
+        func ready() -> Bool {
+            guard fm.fileExists(atPath: url.path) else { return false }
+            let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus
+            return status == nil || status == .current || status == .downloaded
+        }
+        if ready() { return url }
+        try? fm.startDownloadingUbiquitousItem(at: url)
+        // A coordinated read makes the file provider fetch the file.
+        var coordError: NSError?
+        var readError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { _ in
+            let start = Date()
+            while !ready() {
+                if Task.isCancelled { readError = CancellationError(); return }
+                if Date().timeIntervalSince(start) > 1800 { break }
+                progress?(ProgressEvent(message: "Téléchargement depuis iCloud…", completed: 0, total: 0))
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+        if let readError { throw readError }
+        if let coordError { throw coordError }
+        guard fm.fileExists(atPath: url.path) else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "« \(item.path) » n'a pas pu être téléchargé depuis iCloud."])
+        }
+        return url
+    }
+
+    /// Removes a pack from the folder (and from the index).
+    public func remove(_ item: LibraryPack) throws {
+        let url = self.url(of: item)
+        var removed = false
+        #if os(macOS)
+        if (try? FileManager.default.trashItem(at: url, resultingItemURL: nil)) != nil { removed = true }
+        #endif
+        if !removed {
+            var coordError: NSError?
+            var removeError: Error?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &coordError) { u in
+                do { try FileManager.default.removeItem(at: u) } catch { removeError = error }
+            }
+            if let e = removeError ?? coordError { throw e }
+        }
+        lock.withLock { _ = cache.removeValue(forKey: item.path) }
+        save()
+        var shared = readSharedIndex()
+        if shared.removeValue(forKey: item.path) != nil,
+           let d = try? JSONEncoder.backup.encode(shared.values.sorted { $0.path < $1.path }) {
+            try? d.write(to: sharedIndexFile, options: .atomic)
+        }
     }
 
     private func save() {

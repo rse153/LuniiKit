@@ -88,6 +88,43 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(PackLibrary(folder: lib.folder, paths: s.paths).items.count, 1)
     }
 
+    /// A library shared through iCloud: the second device sees packs not downloaded yet thanks to
+    /// index-lunii.json, without opening them.
+    func testSharedIndexAndCloudPlaceholders() throws {
+        let s = try Sandbox(), other = try Sandbox()
+        let catalog = s.catalog
+        let folder = s.dir.appendingPathComponent("iCloud Lunii")
+        let lib = PackLibrary(folder: folder, paths: s.paths)
+        let added = try XCTUnwrap(try lib.add(Fixtures.url("studio.zip"), catalog: catalog))
+        lib.scan(catalog: catalog)
+        let index = folder.appendingPathComponent(PackLibrary.sharedIndexName)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: index.path))
+        XCTAssertNotNil(lib.items.first?.thumbnail, "a pack unknown to the official catalog carries its cover")
+
+        // On the other device, iCloud hasn't downloaded the pack: only ".studio.zip.icloud" is there.
+        let file = folder.appendingPathComponent(added.path)
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["NSURLNameKey": added.path, "NSURLFileSizeKey": added.size], format: .binary, options: 0)
+        try FileManager.default.moveItem(at: file, to: s.dir.appendingPathComponent("moved.zip"))
+        try plist.write(to: folder.appendingPathComponent(".\(added.path).icloud"))
+        let remote = PackLibrary(folder: folder, paths: other.paths)
+        XCTAssertEqual(remote.listFiles().count, 1, "\((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])")
+        let items = remote.scan(catalog: other.catalog)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].path, added.path)
+        XCTAssertEqual(items[0].inCloud, true)
+        XCTAssertEqual(items[0].identity?.uuid, added.identity?.uuid)
+        XCTAssertEqual(items[0].size, added.size)
+
+        // Once downloaded, it's an ordinary pack again; removing it updates the shared index.
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(".\(added.path).icloud"))
+        try FileManager.default.moveItem(at: s.dir.appendingPathComponent("moved.zip"), to: file)
+        XCTAssertNil(remote.scan(catalog: other.catalog)[0].inCloud)
+        XCTAssertEqual(try remote.localURL(of: remote.items[0]), file)
+        try remote.remove(remote.items[0])
+        XCTAssertTrue(remote.scan(catalog: other.catalog).isEmpty)
+        XCTAssertEqual(PackLibrary(folder: folder, paths: other.paths).readSharedIndex().count, 0)
+    }
+
     func testCardReport() throws {
         let s = try Sandbox()
         let dev = try s.device("v2")

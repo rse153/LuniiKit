@@ -224,8 +224,11 @@ final class AppModel {
     func loadLibraryThumbnail(_ item: LibraryPack) {
         guard let id = item.identity?.uuid, thumbnails[id] == nil, libraryThumbnailsRequested.insert(id).inserted else { return }
         let catalog = catalog, url = library.url(of: item)
+        if let d = item.thumbnail, let img = NSImage(data: d) { thumbnails[id] = img; return }
         Task {
             if let data = await catalog.thumbnail(for: id), let img = NSImage(data: data) { thumbnails[id] = img; return }
+            // Not downloaded from iCloud: don't fetch a whole pack for its picture.
+            guard item.inCloud != true else { return }
             let data = await Task.detached { PackReader.coverImage(url) }.value
             if let data, let img = NSImage(data: data) {
                 thumbnails[id] = img

@@ -21,12 +21,25 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack {
-            if model.device != nil {
-                StoriesView()
-            } else {
-                WelcomeView()
+        TabView(selection: $model.tab) {
+            NavigationStack {
+                if model.device != nil {
+                    StoriesView()
+                } else {
+                    WelcomeView()
+                }
             }
+            .tabItem { Label("Ma Lunii", systemImage: "moon.stars") }
+            .tag(PhoneTab.device)
+            LibraryTab()
+                .tabItem { Label("Bibliothèque", systemImage: "books.vertical") }
+                .tag(PhoneTab.library)
+            CreatorTab()
+                .tabItem { Label("Créations", systemImage: "wand.and.stars") }
+                .tag(PhoneTab.creations)
+            PodcastsTab()
+                .tabItem { Label("Podcasts", systemImage: "antenna.radiowaves.left.and.right") }
+                .tag(PhoneTab.podcasts)
         }
         .overlay {
             if let job = model.job { JobOverlay(job: job) }
@@ -138,7 +151,7 @@ struct JobOverlay: View {
                 if job.count > 1 { Text("Pack \(job.index + 1) sur \(job.count)").font(.caption) }
                 Text(job.detail.isEmpty ? " " : job.detail)
                     .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                Text("Garde l'app ouverte et la Lunii branchée.").font(.footnote).foregroundStyle(.secondary)
+                Text(model.device != nil ? "Garde l'app ouverte et la Lunii branchée." : "Garde l'app ouverte.").font(.footnote).foregroundStyle(.secondary)
                 Button("Annuler", role: .cancel) { model.cancelJob() }
             }
             .padding(24)

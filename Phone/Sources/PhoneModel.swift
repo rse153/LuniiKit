@@ -33,7 +33,13 @@ struct SimulatorSource: Identifiable {
 enum PhonePrefs {
     static let bookmark = "deviceBookmark"
     static let normalizeVolume = "normalizeVolume"
+    static let libraryBookmark = "libraryBookmark"
+    static let copyToLibrary = "copyToLibrary"
+    static let favorites = "favorites"
+    static let podcastImages = "podcastImages"
 }
+
+enum PhoneTab: Hashable { case device, library, creations, podcasts }
 
 @MainActor @Observable
 final class PhoneModel {
@@ -52,6 +58,39 @@ final class PhoneModel {
     var catalogRefreshing = false
     /// Why the saved device can't be opened right now (unplugged…).
     private(set) var connectionProblem: String?
+    var tab: PhoneTab = .device
+
+    // Library (a folder picked in Files, often in iCloud Drive)
+    var library: PackLibrary?
+    var libraryItems: [LibraryPack] = []
+    var libraryFilter = LibraryFilter()
+    var librarySearch = ""
+    var libraryScanning = false
+    var libraryImages: [String: UIImage] = [:]
+    var favorites: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: PhonePrefs.favorites) ?? []).compactMap(UUID.init(uuidString:))) {
+        didSet { UserDefaults.standard.set(favorites.map(\.uuidString), forKey: PhonePrefs.favorites) }
+    }
+    var libraryAccess: URL?
+
+    // Creations
+    let projectStore = StoryProjectStore()
+    var projects: [StoryProject] = []
+    var creatorBusy: String?
+    /// The story a podcast download just filled (a new value each time).
+    var podcastImport: UUID?
+    var projectThumbnails: [UUID: UIImage] = [:]
+
+    // Podcasts
+    var podcastShows: [String: [PodcastShow]] = [:]
+    var podcastImages: [String: URL] = (UserDefaults.standard.dictionary(forKey: PhonePrefs.podcastImages) as? [String: String] ?? [:])
+        .compactMapValues(URL.init(string:)) {
+        didSet { UserDefaults.standard.set(podcastImages.mapValues(\.absoluteString), forKey: PhonePrefs.podcastImages) }
+    }
+
+    var copyToLibrary: Bool {
+        get { access(keyPath: \.copyToLibrary); return UserDefaults.standard.object(forKey: PhonePrefs.copyToLibrary) as? Bool ?? true }
+        set { withMutation(keyPath: \.copyToLibrary) { UserDefaults.standard.set(newValue, forKey: PhonePrefs.copyToLibrary) } }
+    }
 
     var normalizeVolume: Bool {
         get { access(keyPath: \.normalizeVolume); return UserDefaults.standard.bool(forKey: PhonePrefs.normalizeVolume) }
@@ -66,9 +105,16 @@ final class PhoneModel {
     init() {
         PackReader.catalog = catalog
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        projects = projectStore.list()
+        openSavedLibrary()
         #if DEBUG && targetEnvironment(simulator)
         // `--open <folder>`: a copy of an SD card on the Mac, for trying the app in the simulator.
         let args = ProcessInfo.processInfo.arguments
+        // `--library <folder>`, `--tab <name>`: a library folder on the Mac and the tab to show first.
+        if let i = args.firstIndex(of: "--library"), i + 1 < args.count { useLibrary(URL(fileURLWithPath: args[i + 1])) }
+        if let i = args.firstIndex(of: "--tab"), i + 1 < args.count {
+            tab = ["library": .library, "creations": .creations, "podcasts": .podcasts][args[i + 1]] ?? .device
+        }
         if let i = args.firstIndex(of: "--open"), i + 1 < args.count, let dev = try? Storyteller(root: URL(fileURLWithPath: args[i + 1])) {
             attach(dev)
         } else {
@@ -140,6 +186,9 @@ final class PhoneModel {
         UserDefaults.standard.removeObject(forKey: PhonePrefs.bookmark)
         detach(problem: nil)
     }
+
+    /// The same device opened again (after importing its keys…).
+    func replaceDevice(_ dev: Storyteller) { attach(dev) }
 
     private func attach(_ dev: Storyteller) {
         device = dev
@@ -216,7 +265,7 @@ final class PhoneModel {
 
     /// Runs `work` off the main thread with a progress bar; the screen stays on and iOS gives the app
     /// time to finish if it goes to the background.
-    private func run(_ title: String, _ work: @escaping @Sendable (Storyteller, JobReporter) async throws -> Void) {
+    func run(_ title: String, _ work: @escaping @Sendable (Storyteller, JobReporter) async throws -> Void) {
         guard let dev = device, job == nil else { return }
         job = PhoneJob(title: title)
         let reporter = JobReporter(model: self)
@@ -236,6 +285,7 @@ final class PhoneModel {
             UIApplication.shared.endBackgroundTask(background)
             Volumes.clean(dev.root)
             reloadStories()
+            if library != nil { reloadLibraryItems() }
         }
     }
 
@@ -265,12 +315,21 @@ final class PhoneModel {
 
     // MARK: Actions
 
-    /// Installs packs picked in Files (zip, 7z, STUdio folders…).
-    func install(_ urls: [URL]) {
-        guard let dev = device else { alert = "Choisis d'abord ta Lunii."; return }
+    /// Installs packs picked in Files (zip, 7z, STUdio folders…), or library packs (`fromLibrary`:
+    /// downloaded from iCloud first when needed).
+    func install(_ urls: [URL], fromLibrary: [LibraryPack] = []) {
+        guard let dev = device else {
+            alert = "Branche ta Lunii et choisis-la dans l'onglet « Ma Lunii » d'abord."
+            tab = .device
+            return
+        }
         if let b = dev.installBlocker { alert = b; return }
         let catalog = catalog
         let options = InstallOptions(normalizeVolume: normalizeVolume)
+        let lib = library
+        let keep = fromLibrary.isEmpty && copyToLibrary ? lib : nil
+        let urls = fromLibrary.isEmpty ? urls : fromLibrary.compactMap { lib?.url(of: $0) }
+        let items = Dictionary(fromLibrary.compactMap { item in lib.map { ($0.url(of: item).path, item) } }, uniquingKeysWith: { a, _ in a })
         run(urls.count == 1 ? "Installation" : "Installation de \(urls.count) packs") { dev, reporter in
             var installed: [String] = [], errors: [String] = []
             for (i, url) in urls.enumerated() {
@@ -279,9 +338,13 @@ final class PhoneModel {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
-                    let pack = try PackReader.open(url)
+                    var local = url
+                    if let item = items[url.path], let lib { local = try lib.localURL(of: item, progress: reporter.progress) }
+                    let pack = try PackReader.open(local)
                     try dev.install(pack, catalog: catalog, options: options, progress: reporter.progress)
                     installed.append(pack.title ?? catalog.info(for: pack.uuid)?.title ?? StoryPack.title(fromFileName: url))
+                    // Packs installed from Files are kept in the library too (unless already there).
+                    if let keep, keep.item(for: pack.uuid) == nil { _ = try? keep.add(url, catalog: catalog) }
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {

@@ -82,6 +82,8 @@ struct StoriesView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
+                NavigationLink { DeviceToolsView() } label: { Image(systemName: "wrench.and.screwdriver") }
+                    .accessibilityLabel("Outils")
                 Menu {
                     if dev?.supportsNightMode == true, dev?.config != nil {
                         Button { showNightMode = true } label: { Label("Réglages du mode nuit", systemImage: "moon.stars") }

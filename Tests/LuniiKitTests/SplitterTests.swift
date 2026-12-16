@@ -78,6 +78,29 @@ final class SplitterTests: XCTestCase {
         XCTAssertEqual(AudioConverter.inspectMP3(mp3), .init(sampleRate: 44100, mono: true))
         XCTAssertEqual(try AudioSplitter.probe(out).duration ?? 0, 6.5, accuracy: 0.3)
     }
+
+    /// The iPhone path (AVFoundation + LAME), same file, same expectations.
+    func testSplitWithoutFFmpeg() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("split-av-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("long.wav")
+        try Self.wav([(true, 4), (false, 3), (true, 5)]).write(to: src)
+        let probe = try await AudioSplitter.probeAV(src)
+        XCTAssertEqual(probe.duration ?? 0, 12, accuracy: 0.1)
+        let silences = try AudioSplitter.silencesAV(src)
+        XCTAssertEqual(silences.count, 1)
+        XCTAssertEqual(silences[0].start, 4, accuracy: 0.15)
+        XCTAssertEqual(silences[0].end, 7, accuracy: 0.15)
+        let plan = AudioSplitter.planAtSilences(duration: 12, silences: silences, minPart: 2)
+        XCTAssertEqual(plan.count, 2)
+        let out = dir.appendingPathComponent("p2.mp3")
+        try AudioSplitter.extractAV(src, part: plan[1], to: out)
+        let mp3 = try Data(contentsOf: out)
+        XCTAssertEqual(AudioConverter.inspectMP3(mp3), .init(sampleRate: 44100, mono: true))
+        let partDuration = try await AudioSplitter.probeAV(out).duration ?? 0
+        XCTAssertEqual(partDuration, 6.5, accuracy: 0.3)
+    }
 }
 
 final class PodcastTests: XCTestCase {

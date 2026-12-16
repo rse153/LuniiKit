@@ -231,6 +231,9 @@ struct LibraryRow: View {
                 .buttonStyle(.borderless)
                 .help("Écouter l'histoire comme sur la Lunii")
                 .disabled(item.identity == nil || model.previewLoading != nil)
+            if item.inCloud == true {
+                Image(systemName: "icloud.and.arrow.down").foregroundStyle(.secondary).help("Pas encore téléchargé depuis iCloud : il le sera à l'installation.")
+            }
             Text(bytes(item.size)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
         }
     }

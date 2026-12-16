@@ -347,9 +347,9 @@ struct EpisodeRow: View {
         p.canChooseDirectories = true
         p.allowedContentTypes = [.audio, .folder]
         guard p.runModal() == .OK else { return }
-        for url in AppModel.files(in: p.urls) where AppModel.audioExtensions.contains(url.pathExtension.lowercased()) {
+        for url in CreatorTools.files(in: p.urls) where CreatorTools.audioExtensions.contains(url.pathExtension.lowercased()) {
             if let name = model.importMedia(url, into: project) {
-                episode.children.append(.init(title: AppModel.episodeTitle(url), audio: name))
+                episode.children.append(.init(title: CreatorTools.episodeTitle(url), audio: name))
             }
         }
     }
@@ -547,7 +547,7 @@ struct PodcastSheet: View {
     }
 
     private func load() {
-        do { let url = try AppModel.podcastLink(address); Task { await fetch(url) } } catch { failure = error.localizedDescription }
+        do { let url = try CreatorTools.podcastLink(address); Task { await fetch(url) } } catch { failure = error.localizedDescription }
     }
 
     private func fetch(_ url: URL) async {
@@ -623,7 +623,7 @@ struct ImageWell: View {
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(targeted ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: targeted ? 3 : 1))
         .help("L'image de l'écran (en niveaux de gris sur la Lunii). Glisse une image ici, ou laisse le titre écrit.")
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first(where: { AppModel.imageExtensions.contains($0.pathExtension.lowercased()) }),
+            guard let url = urls.first(where: { CreatorTools.imageExtensions.contains($0.pathExtension.lowercased()) }),
                   let name = model.importMedia(url, into: project) else { return false }
             file = name
             return true

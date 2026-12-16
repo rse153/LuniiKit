@@ -38,39 +38,13 @@ extension AppModel {
     /// Dropped or chosen audio files become new episodes, titled from their file names.
     func addEpisodes(_ urls: [URL], to project: StoryProject) {
         var p = project
-        let audio = Self.files(in: urls).filter { Self.audioExtensions.contains($0.pathExtension.lowercased()) }
+        let audio = CreatorTools.files(in: urls).filter { CreatorTools.audioExtensions.contains($0.pathExtension.lowercased()) }
         for url in audio {
             guard let name = importMedia(url, into: p) else { continue }
-            p.episodes.append(.init(title: Self.episodeTitle(url), audio: name))
+            p.episodes.append(.init(title: CreatorTools.episodeTitle(url), audio: name))
         }
         if audio.isEmpty { alert = "Glisse des fichiers audio (MP3, M4A, WAV, FLAC, OGG…)." }
         save(p)
-    }
-
-    /// Files, with folders searched recursively, in name order ("2" before "10").
-    static func files(in urls: [URL]) -> [URL] {
-        var out: [URL] = []
-        for url in urls {
-            var isDir: ObjCBool = false
-            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
-            if isDir.boolValue {
-                let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-                while let f = e?.nextObject() as? URL { out.append(f) }
-            } else {
-                out.append(url)
-            }
-        }
-        return out.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-    }
-
-    static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "ogg", "oga", "opus", "wma", "mp4", "m4b"]
-    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "bmp", "tif", "tiff", "webp"]
-
-    /// "03 - La souris verte.mp3" → "La souris verte".
-    static func episodeTitle(_ url: URL) -> String {
-        var t = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "_", with: " ")
-        if let r = t.range(of: #"^\s*\d+\s*[-.)_]?\s*"#, options: .regularExpression), r.upperBound < t.endIndex { t.removeSubrange(r) }
-        return t.trimmingCharacters(in: .whitespaces)
     }
 
     /// Builds the pack into a temporary file.
@@ -154,121 +128,9 @@ extension AppModel {
     }
 }
 
-/// Plays a project's media or a synthesized title, one at a time.
-@MainActor @Observable
-final class MediaPreview {
-    static let shared = MediaPreview()
-    private var player: AVAudioPlayer?
-    private var streamer: AVPlayer?
-    private let synth = AVSpeechSynthesizer()
-    private(set) var playing: String?
-
-    func play(_ url: URL, key: String) {
-        stop()
-        do {
-            player = try AVAudioPlayer(contentsOf: url)
-            player?.play()
-            playing = key
-        } catch {
-            playing = nil
-        }
-    }
-
-    /// Plays a remote episode without downloading it.
-    func stream(_ url: URL, key: String) {
-        stop()
-        let p = AVPlayer(url: url)
-        p.play()
-        streamer = p
-        playing = key
-    }
-
-    func speak(_ text: String, voice: String?, key: String) {
-        stop()
-        let u = AVSpeechUtterance(string: text)
-        u.voice = (voice ?? SpeechVoice.defaultVoice?.id).flatMap { AVSpeechSynthesisVoice(identifier: $0) }
-        synth.speak(u)
-        playing = key
-    }
-
-    func stop() {
-        player?.stop()
-        player = nil
-        streamer?.pause()
-        streamer = nil
-        synth.stopSpeaking(at: .immediate)
-        playing = nil
-    }
-}
-
-/// Microphone recordings (announcements and whole episodes), as WAV (read by the bundled ffmpeg).
-@MainActor @Observable
-final class VoiceRecorder {
-    static let shared = VoiceRecorder()
-    private var recorder: AVAudioRecorder?
-    private(set) var recordingKey: String?
-    private(set) var paused = false
-    private var url: URL?
-
-    var elapsed: TimeInterval { recorder?.currentTime ?? 0 }
-
-    func togglePause() {
-        guard let r = recorder else { return }
-        if paused { r.record() } else { r.pause() }
-        paused.toggle()
-    }
-
-    func start(key: String) async -> String? {
-        stopDiscarding()
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .notDetermined:
-            guard await AVCaptureDevice.requestAccess(for: .audio) else { return "Accès au micro refusé." }
-        case .denied, .restricted:
-            return "Lunii n'a pas accès au micro : autorise-le dans Réglages Système › Confidentialité et sécurité › Micro."
-        default: break
-        }
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-micro-\(UUID().uuidString).wav")
-        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1,
-                                       AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
-        do {
-            let r = try AVAudioRecorder(url: u, settings: settings)
-            guard r.record() else { return "L'enregistrement n'a pas pu démarrer." }
-            recorder = r
-            url = u
-            recordingKey = key
-            return nil
-        } catch {
-            return error.localizedDescription
-        }
-    }
-
-    /// Stops and returns the recording.
-    func stop() -> URL? {
-        recorder?.stop()
-        recorder = nil
-        recordingKey = nil
-        paused = false
-        defer { url = nil }
-        return url
-    }
-
-    func stopDiscarding() {
-        if let u = stop() { try? FileManager.default.removeItem(at: u) }
-    }
-}
-
 // MARK: Podcasts and splitting
 
 extension AppModel {
-    /// What the user typed or pasted, as a URL (feed, Apple Podcasts or radiofrance.fr page).
-    static func podcastLink(_ text: String) throws -> URL {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: t.contains("://") ? t : "https://" + t), url.host != nil else {
-            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Adresse de podcast invalide."])
-        }
-        return url
-    }
-
     /// Downloads podcast episodes into a project (new project when `project` is nil), newest first.
     func importPodcast(_ feed: PodcastFeed, from feedURL: URL, items: [PodcastFeed.Item], into project: StoryProject?) {
         guard creatorBusy == nil, !items.isEmpty || project == nil else { return }
@@ -288,7 +150,7 @@ extension AppModel {
         showingCreator = true
         Task {
             defer { creatorBusy = nil }
-            if p.cover == nil, let img = feed.imageURL, let file = try? await Self.download(img) {
+            if p.cover == nil, let img = feed.imageURL, let file = try? await CreatorTools.download(img) {
                 p.cover = importMedia(file, into: p)
                 try? FileManager.default.removeItem(at: file)
             }
@@ -298,7 +160,7 @@ extension AppModel {
             for (i, item) in ordered.enumerated() {
                 creatorBusy = "Épisode \(i + 1) sur \(ordered.count) : \(item.title)"
                 do {
-                    let file = try await Self.download(item.audioURL)
+                    let file = try await CreatorTools.download(item.audioURL)
                     defer { try? FileManager.default.removeItem(at: file) }
                     guard let name = importMedia(file, into: p) else { continue }
                     var e = StoryProject.Episode(title: feed.menuTitle(item), audio: name)
@@ -318,18 +180,6 @@ extension AppModel {
             selectedProjectID = p.id
             success("\(added.count) épisode(s) de « \(feed.title) » ajouté(s).")
         }
-    }
-
-    /// Downloads to a temporary file that keeps the URL's extension.
-    static func download(_ url: URL) async throws -> URL {
-        let (tmp, resp) = try await URLSession.shared.download(from: url)
-        if let code = (resp as? HTTPURLResponse)?.statusCode, code >= 400 {
-            throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "Téléchargement refusé (\(code))."])
-        }
-        let ext = url.pathExtension.isEmpty ? (resp.suggestedFilename.map { ($0 as NSString).pathExtension } ?? "mp3") : url.pathExtension
-        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("lunii-dl-\(UUID().uuidString).\(ext)")
-        try FileManager.default.moveItem(at: tmp, to: dest)
-        return dest
     }
 
     /// Cuts an episode's audio into parts, each a new episode (the original's choices go to the last part).

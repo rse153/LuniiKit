@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import LuniiKit
 
@@ -61,6 +62,44 @@ final class CreatorTests: XCTestCase {
             let dev = try s.device(card)
             try dev.install(try PackReader.open(zip), catalog: s.catalog)
             XCTAssertEqual(dev.stories.map(\.uuid), [p.id], card)
+            XCTAssertEqual(dev.problems(in: dev.directory(of: dev.stories[0])), [], card)
+        }
+    }
+
+    /// The iPhone's path: LAME instead of ffmpeg, the Swift zip writer instead of bsdtar; the sound is an
+    /// M4A (podcast) recorded at 48 kHz stereo, and a WAV from the microphone.
+    func testBuiltOnIPhoneBackends() async throws {
+        guard SpeechVoice.defaultVoice != nil else { throw XCTSkip("needs a voice") }
+        let oldArchive = Archive.backend, oldAudio = AudioConverter.transcoder
+        Archive.backend = SwiftArchiveBackend()
+        AudioConverter.transcoder = LameTranscoder()
+        defer { Archive.backend = oldArchive; AudioConverter.transcoder = oldAudio }
+
+        let s = try Sandbox()
+        let store = StoryProjectStore(paths: s.paths)
+        var p = StoryProject(title: "Depuis l'iPhone")
+        let wav = s.dir.appendingPathComponent("micro.wav")
+        try SplitterTests.wav([(true, 2)]).write(to: wav)
+        let m4a = s.dir.appendingPathComponent("podcast.m4a")
+        do { // the file is finished when the writer goes away
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+            let file = try AVAudioFile(forWriting: m4a, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2])
+            let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000)!
+            buf.frameLength = 48000
+            for c in 0..<2 { for i in 0..<48000 { buf.floatChannelData![c][i] = sinf(Float(i) * 0.05) * 0.3 } }
+            try file.write(from: buf)
+        }
+        p.episodes.append(.init(title: "Enregistré au micro", audio: try store.importMedia(wav, into: p)))
+        p.episodes.append(.init(title: "Épisode de podcast", audio: try store.importMedia(m4a, into: p)))
+        try store.save(p)
+        let zip = s.dir.appendingPathComponent(StoryBuilder.fileName(for: p))
+        try await StoryBuilder(store: store).build(p, to: zip)
+
+        let pack = try PackReader.open(zip)
+        XCTAssertEqual(pack.uuid, p.id)
+        for card in ["v2", "v3md7", "flam"] {
+            let dev = try s.device(card)
+            try dev.install(try PackReader.open(zip), catalog: s.catalog)
             XCTAssertEqual(dev.problems(in: dev.directory(of: dev.stories[0])), [], card)
         }
     }
