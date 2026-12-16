@@ -716,6 +716,15 @@ struct VoicePicker: View {
             Section("Autres langues") { ForEach(others) { Text(label($0)).tag($0.id) } }
         }
         .help("La voix qui lit les titres quand tu ne les enregistres pas toi-même. Pour le basque, enregistre-les au micro.")
+        if !french.contains(where: { $0.quality >= 2 }) {
+            HStack {
+                Text("Les voix installées sont basiques. Télécharge une voix « premium » (Audrey, Thomas…) dans Réglages › Accessibilité › Contenu énoncé › Voix du système › Gérer les voix, puis relance l'app.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Ouvrir les Réglages") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!)
+                }.controlSize(.small)
+            }
+        }
     }
 
     private func label(_ v: SpeechVoice.Voice) -> String {

@@ -14,6 +14,8 @@ public enum SpeechVoice {
     public static func voices(language: String? = nil) -> [Voice] {
         AVSpeechSynthesisVoice.speechVoices()
             .filter { language == nil || $0.language.hasPrefix(language!) }
+            // Siri voices can't be rendered to a file by apps; the Eloquence ones are novelty robot voices.
+            .filter { !$0.identifier.contains(".siri.") && !$0.identifier.contains(".eloquence.") }
             .map { Voice(id: $0.identifier, name: $0.name, language: $0.language, quality: $0.quality.rawValue) }
             .sorted { ($0.quality, $1.name) > ($1.quality, $0.name) }
     }
