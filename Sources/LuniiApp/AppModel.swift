@@ -55,6 +55,17 @@ final class AppModel {
     var previewLoading: String?
     static let libraryTag = URL(string: "lunii-app://library")!
     static let creatorTag = URL(string: "lunii-app://creator")!
+    static let podcastsTag = URL(string: "lunii-app://podcasts")!
+    var showingPodcasts = false
+    /// Signals the end of a podcast download into a story (a new value each time).
+    struct PodcastImport: Equatable { var project: UUID; var stamp = UUID() }
+    var podcastImport: PodcastImport?
+    /// Podcast catalogs already loaded, by source, and pictures found for Radio France pages.
+    var podcastShows: [String: [PodcastShow]] = [:]
+    var podcastImages: [String: URL] = (UserDefaults.standard.dictionary(forKey: "podcastImages") as? [String: String] ?? [:])
+        .compactMapValues(URL.init(string:)) {
+        didSet { UserDefaults.standard.set(podcastImages.mapValues(\.absoluteString), forKey: "podcastImages") }
+    }
     // Story creator
     var showingCreator = false
     let projectStore = StoryProjectStore()
@@ -168,7 +179,7 @@ final class AppModel {
     private func deviceChanged() {
         selection = []
         sizes = [:]
-        if selectedRoot != nil, !showingCreator { showingLibrary = false }
+        if selectedRoot != nil, !showingCreator, !showingPodcasts { showingLibrary = false }
         reloadStories()
         if let b = device?.installBlocker { warn(b) }
     }

@@ -159,6 +159,7 @@ extension AppModel {
 final class MediaPreview {
     static let shared = MediaPreview()
     private var player: AVAudioPlayer?
+    private var streamer: AVPlayer?
     private let synth = AVSpeechSynthesizer()
     private(set) var playing: String?
 
@@ -173,6 +174,15 @@ final class MediaPreview {
         }
     }
 
+    /// Plays a remote episode without downloading it.
+    func stream(_ url: URL, key: String) {
+        stop()
+        let p = AVPlayer(url: url)
+        p.play()
+        streamer = p
+        playing = key
+    }
+
     func speak(_ text: String, voice: String?, key: String) {
         stop()
         let u = AVSpeechUtterance(string: text)
@@ -184,6 +194,8 @@ final class MediaPreview {
     func stop() {
         player?.stop()
         player = nil
+        streamer?.pause()
+        streamer = nil
         synth.stopSpeaking(at: .immediate)
         playing = nil
     }
@@ -248,22 +260,11 @@ final class VoiceRecorder {
 // MARK: Podcasts and splitting
 
 extension AppModel {
-    /// Accepts a feed URL, or an Apple Podcasts page link (resolved through the public iTunes lookup).
-    static func podcastFeedURL(_ text: String) async throws -> URL {
+    /// What the user typed or pasted, as a URL (feed, Apple Podcasts or radiofrance.fr page).
+    static func podcastLink(_ text: String) throws -> URL {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard var url = URL(string: t.contains("://") ? t : "https://" + t), url.host != nil else {
+        guard let url = URL(string: t.contains("://") ? t : "https://" + t), url.host != nil else {
             throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Adresse de podcast invalide."])
-        }
-        if url.host?.contains("podcasts.apple.com") == true,
-           let r = t.range(of: #"id(\d+)"#, options: .regularExpression) {
-            let id = t[r].dropFirst(2)
-            let lookup = URL(string: "https://itunes.apple.com/lookup?id=\(id)&entity=podcast")!
-            let (data, _) = try await URLSession.shared.data(from: lookup)
-            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            guard let feed = ((json?["results"] as? [[String: Any]])?.first?["feedUrl"] as? String).flatMap(URL.init(string:)) else {
-                throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "Flux introuvable pour ce lien Apple Podcasts."])
-            }
-            url = feed
         }
         return url
     }
@@ -279,6 +280,12 @@ extension AppModel {
         }()
         p.podcastFeed = feedURL
         creatorBusy = "Téléchargement"
+        // Show the story being filled (the progress is displayed there).
+        if project == nil { save(p) }
+        selectedProjectID = p.id
+        showingPodcasts = false
+        showingLibrary = false
+        showingCreator = true
         Task {
             defer { creatorBusy = nil }
             if p.cover == nil, let img = feed.imageURL, let file = try? await Self.download(img) {
@@ -286,21 +293,28 @@ extension AppModel {
                 try? FileManager.default.removeItem(at: file)
             }
             var added: [StoryProject.Episode] = []
-            for (i, item) in items.enumerated() {
-                creatorBusy = "Épisode \(i + 1) sur \(items.count) : \(item.title)"
+            // A serial is heard in order: oldest first, appended after what is already there.
+            let ordered = feed.isSerial ? items.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) } : items
+            for (i, item) in ordered.enumerated() {
+                creatorBusy = "Épisode \(i + 1) sur \(ordered.count) : \(item.title)"
                 do {
                     let file = try await Self.download(item.audioURL)
                     defer { try? FileManager.default.removeItem(at: file) }
                     guard let name = importMedia(file, into: p) else { continue }
-                    var e = StoryProject.Episode(title: item.title, audio: name)
+                    var e = StoryProject.Episode(title: feed.menuTitle(item), audio: name)
                     e.source = item.guid
                     added.append(e)
                 } catch {
                     warn("« \(item.title) » : \(error.localizedDescription)")
                 }
             }
-            p.episodes.insert(contentsOf: added, at: 0)
-            save(p)
+            // Merge into the latest saved version: the story may have been edited during the download.
+            var latest = projects.first { $0.id == p.id } ?? p
+            latest.podcastFeed = feedURL
+            if latest.cover == nil { latest.cover = p.cover }
+            if feed.isSerial { latest.episodes.append(contentsOf: added) } else { latest.episodes.insert(contentsOf: added, at: 0) }
+            save(latest)
+            podcastImport = .init(project: latest.id)
             selectedProjectID = p.id
             success("\(added.count) épisode(s) de « \(feed.title) » ajouté(s).")
         }

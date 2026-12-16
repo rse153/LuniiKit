@@ -117,3 +117,45 @@ final class PodcastTests: XCTestCase {
         XCTAssertThrowsError(try PodcastFeed.parse(Data("<html></html>".utf8)))
     }
 }
+
+final class RadioFranceTests: XCTestCase {
+    func testCatalogCards() {
+        let html = """
+        <a href="/franceinter/podcasts/bestioles" data-testid="Link" aria-label="Bestioles " class="Link">x</a>
+        <a href="/francemusique/podcasts/serie-le-chat-botte" aria-label="Le chat botté">x</a>
+        <a href="/franceinter/podcasts/bestioles" aria-label="Bestioles">dup</a>
+        <a href="/unknown/podcasts/x" aria-label="X">ignored</a>
+        <a href="/franceinter/podcasts/l-amerique" aria-label="L&#39;Amérique &amp; nous">x</a>
+        """
+        let shows = RadioFrance.shows(in: html)
+        XCTAssertEqual(shows.map(\.title), ["Bestioles", "Le chat botté", "L'Amérique & nous"])
+        XCTAssertEqual(shows.map(\.group), ["France Inter", "France Musique", "France Inter"])
+        XCTAssertEqual(shows[0].link.absoluteString, "https://www.radiofrance.fr/franceinter/podcasts/bestioles")
+    }
+
+    func testSeriesDetection() throws {
+        let series = """
+        <script type="application/ld+json">{"@graph":[{"@type":"WebPage","mainEntity":{"@type":"PodcastSeries","name":"Tina et Mars : un podcast à écouter en ligne ","abstract":"Rome.","image":{"url":"https://img/x.jpg"}}}]}</script>
+        <a href="/franceinter/podcasts/les-aventures-de-tina/le-complot-5936168">1</a>
+        <a href="/franceinter/podcasts/les-aventures-de-tina/le-medicus-2978558">2</a>
+        """
+        let page = URL(string: "https://www.radiofrance.fr/franceinter/podcasts/serie-tina-et-mars")!
+        let s = try XCTUnwrap(RadioFrance.series(in: series, page: page))
+        XCTAssertEqual(s.name, "Tina et Mars")
+        XCTAssertEqual(s.summary, "Rome.")
+        XCTAssertEqual(s.parents.map(\.path), ["/franceinter/podcasts/les-aventures-de-tina"])
+        XCTAssertEqual(s.episodes.count, 2)
+        // A podcast's own page lists its own episodes: not a series.
+        let own = URL(string: "https://www.radiofrance.fr/franceinter/podcasts/les-aventures-de-tina")!
+        XCTAssertNil(RadioFrance.series(in: series, page: own))
+    }
+
+    func testMenuTitles() {
+        let feed = PodcastFeed(title: "Tina et les boucliers de Mars", description: "", imageURL: nil, items: [], isSerial: true)
+        func t(_ s: String) -> String { feed.menuTitle(.init(title: s, audioURL: URL(string: "https://x/a.mp3")!, guid: s)) }
+        XCTAssertEqual(t("Tina et les boucliers de Mars 3/10 : Le complot"), "Le complot")
+        XCTAssertEqual(t("Tina et les boucliers de Mars (2/10) - La colère"), "La colère")
+        XCTAssertEqual(t("Un autre titre"), "Un autre titre")
+        XCTAssertEqual(t("Tina et les boucliers de Mars"), "Tina et les boucliers de Mars")
+    }
+}

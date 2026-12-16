@@ -172,6 +172,10 @@ struct ProjectEditor: View {
             .background(.bar)
         }
         .onChange(of: project) { _, p in model.save(p) }
+        .onChange(of: model.podcastImport) { _, done in
+            // A podcast download just finished for this story: take what it saved.
+            if done?.project == project.id, let saved = model.selectedProject, saved.id == project.id { project = saved }
+        }
         .onChange(of: model.selectedProject?.episodes) { _, eps in
             // Episodes added by the model (podcast update) while this editor is open.
             if let eps, eps != project.episodes, model.creatorBusy == nil { project.episodes = eps }
@@ -441,11 +445,15 @@ struct SplitSheet: View {
     }
 }
 
-/// Imports a podcast's episodes: into a new story, or the new ones into an existing story.
+/// Imports a podcast's episodes: into a new story or an existing one (only episodes it doesn't have yet).
 struct PodcastSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// The story to add to (its podcast is loaded right away), or nil to choose.
     let project: StoryProject?
+    /// A podcast picked in the catalog.
+    var link: URL?
+    var title: String?
 
     @State private var address = ""
     @State private var feed: PodcastFeed?
@@ -453,68 +461,90 @@ struct PodcastSheet: View {
     @State private var chosen = Set<String>()
     @State private var loading = false
     @State private var failure: String?
+    /// nil: a new story.
+    @State private var destination: UUID?
 
-    private var known: Set<String> { Set(project?.allEpisodes.compactMap(\.source) ?? []) }
+    private var target: StoryProject? { project ?? model.projects.first { $0.id == destination } }
+    private var known: Set<String> { Set(target?.allEpisodes.compactMap(\.source) ?? []) }
     private var items: [PodcastFeed.Item] { (feed?.items ?? []).filter { !known.contains($0.guid) } }
+    private var preview: MediaPreview { MediaPreview.shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(project == nil ? "Créer une histoire depuis un podcast" : "Nouveaux épisodes du podcast").font(.title2.bold())
-            if project == nil {
+            Text(project != nil ? "Nouveaux épisodes du podcast" : (title ?? "Créer une histoire depuis un podcast")).font(.title2.bold())
+            if project == nil && link == nil {
                 HStack {
                     TextField("Lien du podcast : page radiofrance.fr, Apple Podcasts ou flux RSS", text: $address)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { load() }
                     Button("Charger") { load() }.disabled(address.isEmpty || loading)
                 }
-                Text("Pour un usage personnel : les épisodes restent la propriété de leurs auteurs.").font(.caption).foregroundStyle(.secondary)
             }
-            if loading { HStack { ProgressView().controlSize(.small); Text("Lecture du flux…") } }
+            if loading { HStack { ProgressView().controlSize(.small); Text("Lecture du podcast…") } }
             if let failure { Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             if let feed {
+                if !feed.description.isEmpty {
+                    Text(StoryCatalog.stripHTML(feed.description)).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                }
                 HStack {
-                    Text(feed.title).font(.headline)
+                    if feed.isSerial { Label("Série : épisodes dans l'ordre", systemImage: "list.number").font(.callout) }
                     Spacer()
                     Text("\(chosen.count) sur \(items.count) épisode(s)").foregroundStyle(.secondary)
                     Button("Tout") { chosen = Set(items.map(\.guid)) }.buttonStyle(.link)
                     Button("Aucun") { chosen = [] }.buttonStyle(.link)
                 }
-                if items.isEmpty { Text("Aucun nouvel épisode.").foregroundStyle(.secondary) }
+                if items.isEmpty { Text(known.isEmpty ? "Aucun épisode." : "Aucun nouvel épisode : l'histoire les a déjà tous.").foregroundStyle(.secondary) }
                 List(items) { item in
-                    Toggle(isOn: Binding(get: { chosen.contains(item.guid) }, set: { if $0 { chosen.insert(item.guid) } else { chosen.remove(item.guid) } })) {
-                        HStack {
-                            Text(item.title).lineLimit(1)
-                            Spacer()
-                            if let d = item.duration { Text(d.storyDuration).foregroundStyle(.secondary) }
-                            if let date = item.date { Text(date, style: .date).foregroundStyle(.secondary) }
+                    HStack {
+                        Toggle(isOn: Binding(get: { chosen.contains(item.guid) }, set: { if $0 { chosen.insert(item.guid) } else { chosen.remove(item.guid) } })) {
+                            Text(feed.isSerial ? feed.menuTitle(item) : item.title).lineLimit(1)
                         }
+                        Spacer()
+                        if let d = item.duration { Text(d.storyDuration).foregroundStyle(.secondary) }
+                        if let date = item.date { Text(date, format: .dateTime.day().month(.abbreviated).year()).foregroundStyle(.secondary) }
+                        Button {
+                            if preview.playing == item.guid { preview.stop() } else { preview.stream(item.audioURL, key: item.guid) }
+                        } label: { Image(systemName: preview.playing == item.guid ? "stop.fill" : "play.fill") }
+                            .buttonStyle(.borderless)
+                            .help("Écouter un aperçu (sans télécharger)")
                     }
                 }
-                .frame(minHeight: 240)
+                .frame(minHeight: 280)
             }
             HStack {
+                if project == nil && feed != nil {
+                    Picker("Ajouter à", selection: $destination) {
+                        Text("Une nouvelle histoire").tag(UUID?.none)
+                        if !model.projects.isEmpty {
+                            Divider()
+                            ForEach(model.projects) { Text($0.title).tag(Optional($0.id)) }
+                        }
+                    }
+                    .fixedSize()
+                    .onChange(of: destination) { _, _ in resetChoice() }
+                }
                 Spacer()
-                Button("Annuler") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(project == nil ? "Créer l'histoire" : "Ajouter") {
+                Text("Pour un usage personnel : les épisodes restent à leurs auteurs.").font(.caption).foregroundStyle(.secondary)
+                Button("Annuler") { preview.stop(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button(target == nil ? "Créer l'histoire" : "Ajouter \(chosen.count) épisode(s)") {
                     guard let feed, let feedURL else { return }
-                    model.importPodcast(feed, from: feedURL, items: items.filter { chosen.contains($0.guid) }, into: project)
+                    preview.stop()
+                    model.importPodcast(feed, from: feedURL, items: items.filter { chosen.contains($0.guid) }, into: target)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(feed == nil || chosen.isEmpty)
+                .disabled(feed == nil || chosen.isEmpty || model.creatorBusy != nil)
             }
         }
         .padding(20)
-        .frame(width: 620)
+        .frame(width: 680)
         .task {
-            if let url = project?.podcastFeed { await fetch(url) }
+            if let url = project?.podcastFeed ?? link { await fetch(url) }
         }
     }
 
     private func load() {
-        Task {
-            do { await fetch(try await AppModel.podcastFeedURL(address)) } catch { failure = error.localizedDescription }
-        }
+        do { let url = try AppModel.podcastLink(address); Task { await fetch(url) } } catch { failure = error.localizedDescription }
     }
 
     private func fetch(_ url: URL) async {
@@ -522,14 +552,21 @@ struct PodcastSheet: View {
         failure = nil
         defer { loading = false }
         do {
-            let (f, real) = try await PodcastFeed.load(url)
+            let (f, keep) = try await PodcastFeed.load(url)
             feed = f
-            feedURL = real
-            // The 10 latest by default.
-            chosen = Set(f.items.filter { !known.contains($0.guid) }.prefix(10).map(\.guid))
+            feedURL = keep
+            // The story the podcast already feeds, if any.
+            if project == nil { destination = model.projects.first { $0.podcastFeed == keep }?.id }
+            resetChoice()
         } catch {
             failure = error.localizedDescription
         }
+    }
+
+    /// A series: from its first episode (up to 30). Otherwise: the 10 latest.
+    private func resetChoice() {
+        guard let feed else { return }
+        chosen = Set(items.prefix(feed.isSerial ? 30 : 10).map(\.guid))
     }
 }
 
