@@ -13,25 +13,25 @@ extension PhoneModel {
         guard let data = UserDefaults.standard.data(forKey: PhonePrefs.libraryBookmark) else { return }
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return }
-        if stale, let fresh = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
+        useLibrary(url)
+        if stale, let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
             UserDefaults.standard.set(fresh, forKey: PhonePrefs.libraryBookmark)
         }
-        useLibrary(url)
     }
 
     /// The folder picked in Files becomes the library.
     func chooseLibrary(_ url: URL) {
+        // The bookmark must be made while the folder is accessible.
         guard url.startAccessingSecurityScopedResource() else {
             alert = "Lunii n'a pas accès à ce dossier."
             return
         }
-        url.stopAccessingSecurityScopedResource()
+        defer { url.stopAccessingSecurityScopedResource() }
         do {
-            let bookmark = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             UserDefaults.standard.set(bookmark, forKey: PhonePrefs.libraryBookmark)
         } catch {
-            alert = error.localizedDescription
-            return
+            alert = "Impossible de mémoriser ce dossier : \(error.localizedDescription)"
         }
         useLibrary(url)
     }
