@@ -63,8 +63,9 @@ struct PodcastBrowserView: View {
                 .padding(.bottom, 8)
             }
             Divider()
-            content
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: source) { await load(force: false) }
         .sheet(item: $picked) { show in
             if show.link.scheme == "about" {
@@ -151,21 +152,21 @@ struct PodcastCard: View {
     var body: some View {
         let image = show.imageURL ?? model.podcastImages[show.id]
         VStack(alignment: .leading, spacing: 6) {
-            AsyncImage(url: image) { phase in
-                if let img = phase.image {
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    ZStack {
-                        Color.secondary.opacity(0.15)
-                        Image(systemName: "antenna.radiowaves.left.and.right").font(.largeTitle).foregroundStyle(.secondary)
+            // A fixed square that the picture fills and is cropped to.
+            Color.secondary.opacity(0.15)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    AsyncImage(url: image) { phase in
+                        if let img = phase.image {
+                            img.resizable().scaledToFill()
+                        } else {
+                            Image(systemName: "antenna.radiowaves.left.and.right").font(.largeTitle).foregroundStyle(.secondary)
+                        }
                     }
                 }
-            }
-            .frame(height: 150)
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(hovering ? Color.accentColor : .clear, lineWidth: 3))
-            Text(show.title).font(.callout.weight(.semibold)).lineLimit(2)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(hovering ? Color.accentColor : .clear, lineWidth: 3))
+            Text(show.title).font(.callout.weight(.semibold)).lineLimit(2, reservesSpace: true)
             if let a = show.author ?? show.group { Text(a).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
         }
         .contentShape(Rectangle())
