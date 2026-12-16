@@ -497,7 +497,10 @@ struct PodcastSheet: View {
                 List(items) { item in
                     HStack {
                         Toggle(isOn: Binding(get: { chosen.contains(item.guid) }, set: { if $0 { chosen.insert(item.guid) } else { chosen.remove(item.guid) } })) {
-                            Text(feed.isSerial ? feed.menuTitle(item) : item.title).lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text(feed.isSerial ? feed.menuTitle(item) : item.title).lineLimit(1)
+                                if item.isPromo { Text("annonce").font(.caption).padding(.horizontal, 5).background(.orange.opacity(0.25), in: Capsule()) }
+                            }
                         }
                         Spacer()
                         if let d = item.duration { Text(d.storyDuration).foregroundStyle(.secondary) }
@@ -566,7 +569,7 @@ struct PodcastSheet: View {
     /// A series: from its first episode (up to 30). Otherwise: the 10 latest.
     private func resetChoice() {
         guard let feed else { return }
-        chosen = Set(items.prefix(feed.isSerial ? 30 : 10).map(\.guid))
+        chosen = Set(items.filter { !$0.isPromo }.prefix(feed.isSerial ? 30 : 10).map(\.guid))
     }
 }
 

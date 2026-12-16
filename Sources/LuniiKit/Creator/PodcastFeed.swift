@@ -14,6 +14,14 @@ public struct PodcastFeed: Sendable {
         /// The episode's web page.
         public var link: URL?
         public var id: String { guid }
+
+        /// Announcements rather than stories: trailers, "find all episodes on our app", very short clips.
+        public var isPromo: Bool {
+            if let d = duration, d < 90 { return true }
+            let t = title.lowercased()
+            return ["bande-annonce", "bande annonce", "teaser", "trailer", "retrouvez", "bientôt de nouveaux", "nouvelle saison"]
+                .contains { t.contains($0) }
+        }
     }
 
     public var title: String

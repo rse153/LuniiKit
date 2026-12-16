@@ -55,8 +55,8 @@ struct ContentView: View {
                 }
             }
         }
-        .searchable(text: $model.filter, placement: .toolbar,
-                    prompt: model.showingPodcasts ? "Filtrer les podcasts" : model.showingCreator ? "Filtrer mes créations" : "Filtrer les histoires")
+        .searchable(text: $model.filter, placement: .toolbar, prompt: searchPrompt)
+        .onSubmit(of: .search) { model.searchSubmitted = UUID() }
         .toolbar { toolbar }
         .navigationTitle(model.showingPodcasts ? "Podcasts" : model.showingCreator ? "Mes créations" : model.showingLibrary ? "Bibliothèque" : (model.device?.volumeName ?? "Lunii"))
         .navigationSubtitle(model.showingPodcasts ? "Choisis des épisodes pour en faire une histoire" : model.showingCreator ? "\(model.projects.count) histoire\(model.projects.count > 1 ? "s" : "")"
@@ -73,6 +73,14 @@ struct ContentView: View {
         }
         .sheet(item: $model.simulator) { SimulatorView(source: $0) }
         .sheet(isPresented: $model.showFirmware) { FirmwareSheet() }
+    }
+
+    /// One search field for every screen; it says what it searches.
+    private var searchPrompt: String {
+        if model.showingPodcasts { return "Chercher un podcast" }
+        if model.showingCreator { return "Filtrer mes créations" }
+        if model.showingLibrary { return "Chercher dans la bibliothèque" }
+        return "Filtrer les histoires"
     }
 
     @ToolbarContentBuilder

@@ -21,7 +21,8 @@ struct PodcastBrowserView: View {
     private var shows: [PodcastShow] {
         let all = model.podcastShows[source == .search ? "search:" + term : source.rawValue] ?? []
         // The window's search field (toolbar) filters the cards.
-        let filter = model.filter.trimmingCharacters(in: .whitespaces)
+        // (In "Rechercher", that field is the query itself: results are not filtered again.)
+        let filter = source == .search ? "" : model.filter.trimmingCharacters(in: .whitespaces)
         return all.filter { (station == "Tout" || source != .radioFrance || $0.group == station)
             && (filter.isEmpty || $0.title.localizedStandardContains(filter) || ($0.author ?? "").localizedStandardContains(filter)) }
     }
@@ -43,10 +44,8 @@ struct PodcastBrowserView: View {
                 .fixedSize()
                 Spacer()
                 if source == .search {
-                    TextField("Nom d'un podcast, d'un sujet…", text: $term)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 280)
-                        .onSubmit { Task { await load(force: true) } }
+                    Label("Tape dans la recherche en haut à droite, puis Entrée", systemImage: "arrow.up.right")
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 } else if source != .mine {
                     Button { Task { await load(force: true) } } label: { Image(systemName: "arrow.clockwise") }.help("Recharger")
                 }
@@ -66,7 +65,16 @@ struct PodcastBrowserView: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .task(id: source) { await load(force: false) }
+        .task(id: source) {
+            if source == .search, term.isEmpty, !model.filter.isEmpty { term = model.filter }
+            await load(force: false)
+        }
+        .onChange(of: model.searchSubmitted) { _, _ in
+            // Enter in the toolbar search: in "Rechercher", look the term up in Apple Podcasts' directory.
+            guard source == .search else { return }
+            term = model.filter.trimmingCharacters(in: .whitespaces)
+            Task { await load(force: true) }
+        }
         .sheet(item: $picked) { show in
             if show.link.scheme == "about" {
                 PodcastSheet(project: nil)
@@ -111,7 +119,7 @@ struct PodcastBrowserView: View {
             }
         } else if shows.isEmpty {
             ContentUnavailableView(source == .search ? "Cherche un podcast" : "Aucun podcast", systemImage: "magnifyingglass",
-                                   description: Text(source == .search ? "Tape un nom ou un sujet (« histoires du soir », « contes », « dinosaures »…), puis Entrée." : ""))
+                                   description: Text(source == .search ? "Tape un nom ou un sujet dans la recherche en haut à droite (« histoires du soir », « contes », « dinosaures »…), puis Entrée." : "Rien ne correspond à « \(model.filter) »."))
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 190), spacing: 16)], spacing: 18) {

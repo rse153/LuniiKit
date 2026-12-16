@@ -115,6 +115,12 @@ final class PodcastTests: XCTestCase {
         XCTAssertEqual(f.items[1].guid, "ep-1")
         XCTAssertEqual(f.items[0].guid, "https://example.org/2.mp3")
         XCTAssertThrowsError(try PodcastFeed.parse(Data("<html></html>".utf8)))
+        XCTAssertFalse(f.items[1].isPromo)
+        func item(_ t: String, _ d: TimeInterval?) -> PodcastFeed.Item { .init(title: t, audioURL: URL(string: "https://x/a.mp3")!, guid: t, duration: d) }
+        XCTAssertTrue(item("Bande-annonce : bientôt de nouveaux épisodes", 600).isPromo)
+        XCTAssertTrue(item("Retrouvez tous les épisodes sur l'appli Radio France", nil).isPromo)
+        XCTAssertTrue(item("Un mot", 40).isPromo)
+        XCTAssertFalse(item("Malo le petit lapin", 600).isPromo)
     }
 }
 

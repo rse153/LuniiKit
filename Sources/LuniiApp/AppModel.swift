@@ -60,6 +60,8 @@ final class AppModel {
     /// Signals the end of a podcast download into a story (a new value each time).
     struct PodcastImport: Equatable { var project: UUID; var stamp = UUID() }
     var podcastImport: PodcastImport?
+    /// Changes when Enter is pressed in the toolbar search field.
+    var searchSubmitted = UUID()
     /// Podcast catalogs already loaded, by source, and pictures found for Radio France pages.
     var podcastShows: [String: [PodcastShow]] = [:]
     var podcastImages: [String: URL] = (UserDefaults.standard.dictionary(forKey: "podcastImages") as? [String: String] ?? [:])
