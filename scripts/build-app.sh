@@ -2,7 +2,7 @@
 # Builds Lunii.app (universal arm64 + x86_64) and the `lunii` CLI into ./build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=${VERSION:-0.1.0}
+VERSION=${VERSION:-0.2.0}
 OUT=build
 APP=$OUT/Lunii.app
 
