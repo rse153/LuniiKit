@@ -1,0 +1,7 @@
+// Signing defaults for contributors. Put your own values in Xcode/Local.xcconfig (ignored by git):
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   LUNII_BUNDLE_ID = com.example.lunii
+DEVELOPMENT_TEAM =
+LUNII_BUNDLE_ID = com.example.lunii
+
+#include? "Local.xcconfig"

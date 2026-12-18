@@ -4,6 +4,10 @@ App native macOS (SwiftUI) et outil en ligne de commande pour gérer les histoir
 **Lunii** (v1, v2, v3) ou d'une **Flam** : installer des packs, les ranger, les cacher,
 régler le mode nuit, sauvegarder… Réécriture propre de [Lunii.QT](https://github.com/o-daneel/Lunii.QT).
 
+> Projet indépendant, ni affilié ni soutenu par Lunii SAS. « Lunii », « Flam » et « Luniistore » sont des
+> marques de leurs propriétaires. Les histoires officielles restent protégées : ce projet ne permet pas
+> de les copier ni de les partager.
+
 ## Installer / lancer
 
 ```sh
@@ -12,9 +16,21 @@ open build/Lunii.app
 ```
 
 Pour le développement : `xcrun swift run LuniiApp` (ou `--open <dossier>` pour utiliser une copie de carte SD),
-`xcrun swift test` pour les tests.
+`xcrun swift test` pour les tests (`swift run` / `swift test` suffisent si `swift` est bien celui de Xcode).
 
-> Sur cette machine `swift` désigne python-swiftclient : utilise `xcrun swift`.
+### Signer et publier (Xcode)
+
+Le projet Xcode (`Xcode/project.yml`, généré avec [XcodeGen](https://github.com/yonaskolb/XcodeGen) :
+`cd Xcode && xcodegen generate`) contient l'app Mac et l'app iPhone. Pour signer avec ton compte,
+crée `Xcode/Local.xcconfig` (ignoré par git) :
+
+```
+DEVELOPMENT_TEAM = ABCDE12345
+LUNII_BUNDLE_ID = com.example.lunii
+```
+
+`tools/release_mac.sh` (DMG notarisé) et `tools/deploy_iphone.sh` lisent leurs réglages personnels
+(`NOTARY_KEY_ID`, `NOTARY_ISSUER`, `NOTARY_KEY`, `DEVICE`) dans l'environnement ou dans `tools/release.env`, lui aussi ignoré.
 
 ## Formats de packs acceptés
 
@@ -85,7 +101,7 @@ Tests/             tests sur cartes SD simulées (v2, v3 md6/md7, Flam) et vecte
 
 ## Portabilité iOS
 
-`LuniiKit` compile aussi pour iOS 17+ (pas encore d'app iPhone). Tout le cœur est partagé : chiffrement,
+`LuniiKit` compile aussi pour iOS 17+ ; l'app iPhone est dans `Phone/`. Tout le cœur est partagé : chiffrement,
 `.md`/`.cfg`, Storyteller, lecture des packs, STUdio, BMP/LIFF, inspection MP3 et retrait des tags, catalogue,
 sauvegardes. Deux briques passent par des backends interchangeables, `Archive.backend` (`ArchiveBackend`) et
 `AudioConverter.transcoder` (`AudioTranscoder`) : sur macOS ce sont `bsdtar` et ffmpeg, sur iOS ils lèvent
@@ -118,6 +134,14 @@ retirer les tags ID3 des sons ; ici ils sont retirés comme pour les zip.
 
 - Tests sur du vrai matériel
 
+## Contribuer
+
+Issues et pull requests bienvenues. Les tests (`swift test`) tournent sans matériel : les cartes SD et les
+packs de `Tests/LuniiKitTests/Fixtures` sont synthétiques (générés par `scripts/conformance/gen_fixtures.py`).
+Ne joins jamais de pack officiel, de fichier `.md`/`.mdf` ni de clés d'un vrai appareil à une issue.
+
 ## Licence
 
-Le format et le comportement viennent de Lunii.QT (GPL-3.0) ; ce projet est donc publié sous GPL-3.0.
+[GPL-3.0](LICENSE) : le format et le comportement viennent de Lunii.QT (GPL-3.0).
+Composants tiers : LAME (`Sources/CLame`, LGPL-2.0+), ffmpeg compilé par `scripts/build-ffmpeg.sh` (LGPL),
+swift-argument-parser (Apache-2.0), ZIPFoundation (MIT), SWCompression (MIT).

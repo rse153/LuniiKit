@@ -6,3 +6,8 @@ DerivedData/
 .DS_Store
 .claude/
 Xcode/Lunii.xcodeproj/
+__pycache__/
+*.pyc
+# Personal signing / release settings (see README, "Signer et publier")
+Xcode/Local.xcconfig
+tools/release.env
