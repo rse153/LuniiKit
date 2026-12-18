@@ -3,12 +3,32 @@ import Foundation
 /// Care for FAT story cards. Discovery and eject are macOS-only (on iOS the user picks the card folder).
 public enum Volumes {
     #if os(macOS)
-    /// Mounted Lunii / Flam volumes.
-    public static func storytellers() -> [URL] {
-        let keys: [URLResourceKey] = [.volumeIsRemovableKey, .volumeIsLocalKey]
-        let vols = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
-        return vols.filter { $0.path != "/" && Storyteller.isStoryteller($0) }
+    /// What a look at the mounted volumes found.
+    public struct Scan: Sendable {
+        /// Mounted Lunii / Flam cards.
+        public var storytellers: [URL] = []
+        /// Removable volumes macOS refused to let us read ("Removable volumes" permission not granted):
+        /// to `fileExists` they look exactly like volumes without a `.md`, so they would otherwise pass unnoticed.
+        public var denied: [URL] = []
     }
+
+    public static func scan() -> Scan {
+        let keys: [URLResourceKey] = [.volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey]
+        let vols = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        var scan = Scan()
+        for url in vols where url.path != "/" {
+            if Storyteller.isStoryteller(url) { scan.storytellers.append(url); continue }
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            guard values?.volumeIsInternal != true, values?.volumeIsRemovable == true || values?.volumeIsEjectable == true else { continue }
+            do { _ = try FileManager.default.contentsOfDirectory(atPath: url.path) }
+            catch let error as NSError where error.isPermissionDenied { scan.denied.append(url) }
+            catch {}
+        }
+        return scan
+    }
+
+    /// Mounted Lunii / Flam volumes.
+    public static func storytellers() -> [URL] { scan().storytellers }
     #endif
 
     /// Stops Spotlight indexing and removes Finder litter (`._*` AppleDouble files, `.DS_Store`)
@@ -37,4 +57,14 @@ public enum Volumes {
         try await FileManager.default.unmountVolume(at: root, options: [.allPartitionsAndEjectDisk])
     }
     #endif
+}
+
+extension NSError {
+    /// EPERM / EACCES, whether reported by Cocoa or POSIX (TCC denials come as `NSFileReadNoPermissionError`).
+    var isPermissionDenied: Bool {
+        if domain == NSCocoaErrorDomain, code == NSFileReadNoPermissionError { return true }
+        if domain == NSPOSIXErrorDomain, code == Int(EPERM) || code == Int(EACCES) { return true }
+        if let underlying = userInfo[NSUnderlyingErrorKey] as? NSError { return underlying.isPermissionDenied }
+        return false
+    }
 }
