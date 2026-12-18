@@ -141,7 +141,22 @@ struct DeviceSidebar: View {
                     DeviceRow(device: dev).tag(dev.root)
                 }
                 if model.devices.isEmpty {
-                    Text("Aucun appareil").foregroundStyle(.secondary)
+                    if model.usbDevices.isEmpty {
+                        Text("Aucun appareil").foregroundStyle(.secondary)
+                    } else {
+                        // Seen on the USB bus but no card mounted: the detail view explains why.
+                        ForEach(model.usbDevices, id: \.self) { usb in
+                            Label {
+                                VStack(alignment: .leading) {
+                                    Text(usb.kind.rawValue)
+                                    Text(model.diagnosis?.waiting == true ? "montage en cours…" : "carte non montée").font(.caption)
+                                }
+                            } icon: {
+                                Image(systemName: model.diagnosis?.waiting == true ? "cable.connector" : "exclamationmark.triangle")
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
         }
@@ -184,14 +199,39 @@ struct EmptyDeviceView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let diagnosis = model.diagnosis
         ContentUnavailableView {
-            Label("Branche ta Lunii ou ta Flam", systemImage: "cable.connector")
+            Label(diagnosis?.title ?? "Branche ta Lunii ou ta Flam", systemImage: icon(for: diagnosis))
         } description: {
-            Text("Elle apparaîtra ici automatiquement. Tu peux aussi essayer un pack sur le Mac avant de l'installer.")
+            if let diagnosis, !diagnosis.details.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(diagnosis.details, id: \.self) { Text("• \($0)") }
+                }
+                .frame(maxWidth: 520)
+            } else if diagnosis?.waiting == true {
+                ProgressView().controlSize(.small).padding(.top, 4)
+            } else {
+                Text("Elle apparaîtra ici automatiquement. Tu peux aussi essayer un pack sur le Mac avant de l'installer.")
+            }
         } actions: {
+            switch diagnosis?.action {
+            case .openPrivacySettings:
+                Button("Ouvrir les réglages de confidentialité") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+                }
+            case .retry:
+                Button("Réessayer") { model.scanDevices() }
+            case nil:
+                EmptyView()
+            }
             Button("Écouter un pack…") { Panels.chooseSimulate(model) }
             Button("Ouvrir un dossier…") { Panels.chooseFolder(model) }
         }
+    }
+
+    private func icon(for diagnosis: DeviceDiagnosis?) -> String {
+        guard let diagnosis, !diagnosis.waiting else { return "cable.connector" }
+        return diagnosis.action == .openPrivacySettings ? "lock.shield" : "exclamationmark.triangle"
     }
 }
 

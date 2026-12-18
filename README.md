@@ -52,6 +52,9 @@ Ajouter un format = écrire un lecteur dans `Sources/LuniiKit/Pack/PackReader.sw
 ## Fonctions
 
 - Détection automatique au branchement, plusieurs appareils, espace libre
+- **Diagnostic de branchement** : l'app surveille aussi le port USB. Une Lunii vue sur le bus dont la carte ne se monte pas
+  (câble de charge seule, application qui réinitialise l'USB au branchement, carte illisible), ou un refus de macOS
+  d'accéder aux volumes amovibles, est expliqué à l'écran au lieu d'un simple « Branche ta Lunii ». Idem dans `lunii devices`
 - Installation par glisser-déposer (fichiers ou dossiers entiers), file d'attente, annulation
 - **Installation sûre** : écrite dans un dossier temporaire, vérifiée (index, ressources, clés, `bt`)
   puis mise en place ; une installation interrompue ne laisse jamais d'histoire cassée

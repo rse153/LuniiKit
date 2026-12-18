@@ -103,6 +103,15 @@ final class AppModel {
     private var observers: [NSObjectProtocol] = []
     private var pendingAutoBackup = Set<URL>()
     private var manualRoots: [URL] = []
+    private var usbWatcher: USBStorytellers.Watcher?
+    /// Storytellers on the USB bus, mounted or not, and removable volumes macOS won't let us read.
+    private(set) var usbDevices: [USBStoryteller] = []
+    private(set) var deniedVolumes: [URL] = []
+    private var usbFirstSeen: Date?
+    private var diagnosisTimer: Task<Void, Never>?
+    private var warnedDiagnoses = Set<String>()
+    /// Why nothing is usable while something is plugged in (nil when all is well, or nothing is plugged).
+    private(set) var diagnosis: DeviceDiagnosis?
 
     var device: Storyteller? { devices.first { $0.root == selectedRoot } }
 
@@ -120,6 +129,11 @@ final class AppModel {
                 MainActor.assumeIsolated { self?.scanDevices() }
             })
         }
+        // A storyteller shows up on the bus seconds before its card mounts, and sometimes never mounts
+        // (bad cable, another app resetting it, unreadable card): watching USB lets us say so.
+        usbWatcher = USBStorytellers.Watcher { [weak self] in
+            MainActor.assumeIsolated { self?.scanDevices() }
+        }
         // `--open <folder>`: treat a folder as a device (SD card copies, development).
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "--open"), i + 1 < args.count {
@@ -135,7 +149,8 @@ final class AppModel {
     // MARK: Devices
 
     func scanDevices() {
-        let roots = Volumes.storytellers() + manualRoots.filter { Storyteller.isStoryteller($0) }
+        let scan = Volumes.scan()
+        let roots = scan.storytellers + manualRoots.filter { Storyteller.isStoryteller($0) }
         var next: [Storyteller] = []
         for root in roots {
             if let existing = devices.first(where: { $0.root == root }) { next.append(existing); continue }
@@ -152,6 +167,37 @@ final class AppModel {
             selectedRoot = devices.first?.root
         }
         runAutoBackups()
+        deniedVolumes = scan.denied
+        refreshUSB()
+    }
+
+    /// Keeps the USB view of the world, and the diagnosis, in step with the mounted devices.
+    private func refreshUSB() {
+        let now = USBStorytellers.attached()
+        if now != usbDevices {
+            for d in now where !usbDevices.contains(d) { info("\(d.description) vue sur le port USB") }
+            usbDevices = now
+            if now.isEmpty { usbFirstSeen = nil } else if usbFirstSeen == nil { usbFirstSeen = Date() }
+        }
+        updateDiagnosis()
+    }
+
+    private func updateDiagnosis() {
+        diagnosisTimer?.cancel()
+        let since = usbFirstSeen.map { Date().timeIntervalSince($0) } ?? 0
+        diagnosis = DeviceDiagnosis.make(usb: usbDevices, denied: deniedVolumes, mounted: devices.count, sinceUSB: since)
+        guard let d = diagnosis else { return }
+        if d.waiting {
+            // Come back once the grace period is over: if the card is still not mounted, say why it may be.
+            let wait = DeviceDiagnosis.mountGracePeriod - since + 0.5
+            diagnosisTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                self?.updateDiagnosis()
+            }
+        } else if warnedDiagnoses.insert(d.title).inserted {
+            warn(d.title)
+        }
     }
 
     /// Backs up newly connected devices once a day (if enabled).

@@ -56,14 +56,20 @@ func stories(_ dev: Storyteller, _ queries: [String]) throws -> [DeviceStory] {
 struct Devices: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Liste les appareils branchés.")
     func run() throws {
-        let found = Volumes.storytellers()
-        if found.isEmpty { print("Aucun appareil détecté."); return }
-        for url in found {
+        let scan = Volumes.scan()
+        let usb = USBStorytellers.attached()
+        if scan.storytellers.isEmpty, scan.denied.isEmpty, usb.isEmpty { print("Aucun appareil détecté."); return }
+        for url in scan.storytellers {
             if let d = try? Storyteller(root: url) {
                 print("\(d.modelName)  \(url.path)  n° \(d.serial)  fw \(d.firmware)  \(d.stories.count) histoires")
             } else {
                 print("?  \(url.path)  (illisible)")
             }
+        }
+        // Plugged in but unusable: say what the system sees and what to try.
+        if let why = DeviceDiagnosis.make(usb: usb, denied: scan.denied, mounted: scan.storytellers.count, sinceUSB: .infinity) {
+            print("!  \(why.title)")
+            for line in why.details { print("   - \(line)") }
         }
     }
 }
